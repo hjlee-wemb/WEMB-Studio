@@ -206,9 +206,9 @@ WEMB2.editor = (function () {
   function commit(opts) {
     tidyGroups();
     const v = snap();
-    if (hist[hpos] === v) return;
+    if (hist[hpos]?.state === v) return;
     hist = hist.slice(0, hpos + 1);
-    hist.push(v);
+    hist.push({ state: v, replacement: opts && opts.replacement });
     if (hist.length > 80) hist.shift();
     hpos = hist.length - 1;
     scheduleSave();
@@ -224,12 +224,21 @@ WEMB2.editor = (function () {
   function travel(d) {
     const n = hpos + d;
     if (n < 0 || n >= hist.length) return;
+    const { replacement } = hist[Math.max(hpos, n)];
     hpos = n;
-    const v = JSON.parse(hist[hpos]);
+    const v = JSON.parse(hist[hpos].state);
     Object.assign(E.P, v);
     E.pi = Math.min(E.pi, E.P.pages.length - 1);
     E.sel = E.sel.filter((id) => byId(id));
     if (E.inner && !byId(E.inner)) { E.inner = null; E.nid = null; }
+    if (E.rep) {
+      if (replacement && replacement.page === E.page.id) {
+        const [from, to] = d < 0 ? [replacement.to, replacement.from] : [replacement.from, replacement.to];
+        if (E.rep === from && byId(to)) { E.rep = to; E.sel = [to]; E.inner = null; E.nid = null; }
+      }
+      if (byId(E.rep)) E.repDirty = true;
+      else endReplace();
+    }
     applyGlobals(); fit(); draw(); scheduleSave(); notify('thumb');
   }
   E.undo = () => travel(-1);
@@ -259,7 +268,7 @@ WEMB2.editor = (function () {
   function open(container, project, pageIndex) {
     E.P = project;
     E.pi = clamp(pageIndex || 0, 0, project.pages.length - 1);
-    E.sel = []; E.inner = null; E.nid = null; E.pinMode = false; zoom = null; E.dev = 'desktop'; E.view = null;
+    E.sel = []; E.inner = null; E.nid = null; E.rep = null; E.repDirty = false; E.pinMode = false; zoom = null; E.dev = 'desktop'; E.view = null;
     hist = []; hpos = -1; E.saved = '저장됨';
     container.innerHTML = template();
     root = container.firstElementChild;
@@ -483,7 +492,8 @@ WEMB2.editor = (function () {
     ctb.classList.toggle('node', !!E.inner);
     const ic = iconTarget();
     ctb.classList.toggle('icon', !!ic);
-    if (!ic || (iconPick.t && (ic.it !== iconPick.t.it || ic.nid !== iconPick.t.nid))) closeIcons();
+    if (!ic || (iconPick.t && (ic.it.id !== iconPick.t.it.id || ic.nid !== iconPick.t.nid))) closeIcons();
+    else if (iconPick.t) iconPick.t = ic;
     ctb.classList.toggle('multi', !E.inner && selItems().length > 1);
     ctb.style.left = b.x + b.w + 'px';
     ctb.style.top = (b.y < 40 / scale ? b.y + b.h : b.y) + 'px';
@@ -827,12 +837,13 @@ WEMB2.editor = (function () {
     if (!pr) {
       if (!E.page.layout) return;
       delete E.page.layout;
-      E.items.forEach((i) => { delete i.slot; delete i.so; delete i.fh; delete i.mh; });
+      E.items.forEach((i) => { delete i.slot; delete i.so; delete i.fh; delete i.mh; delete i.slotSizing; });
       draw(); commit(); WEMB2.toast('화면 틀을 없앴어요 — 블록은 지금 자리에 그대로 있어요');
       return;
     }
     const fill = (opts && (opts.fill || opts.kinds)) || !E.items.length;
     const wasDT = isDT();
+    E.items.forEach((i) => { delete i.slotSizing; });
     E.page.layout = Object.assign(LY().clone(pr.layout), (opts && opts.patch) || {}, { key: pr.key, name: pr.name });
     E.page.layout.c0 = (E.page.layout.cols || [1]).slice();
     const S = LY().slots(E.page.layout, E.BW, E.BH);
@@ -929,12 +940,13 @@ WEMB2.editor = (function () {
       const cx = g.x + g.w / 2, cy = g.y + g.h / 2;
       const s = LY().slotAt(L, E.W, E.H, cx, cy);
       if (s) {
+        if (src.slot !== s.id) delete src.slotSizing;
         src.slot = s.id;
         src.so = LY().orderAt((E.view && E.view.items) || E.items, s.id, cy, geoOf(src));
         if (src.dev && src.dev[E.dev]) delete src.dev[E.dev].geo;
       } else if (src.slot) {
         if (E.dev === 'desktop') { src.x = Math.round(g.x); src.y = Math.round(g.y); src.w = Math.round(g.w); src.h = Math.round(g.h); }
-        delete src.slot; delete src.so; delete src.fh;
+        delete src.slot; delete src.so; delete src.fh; delete src.slotSizing;
       }
     });
     LY().renumber(E.items);
@@ -944,7 +956,7 @@ WEMB2.editor = (function () {
   function startReplace(id) {
     const it = byId(id);
     if (!it) return;
-    if (it.lock && it.t === 'stock' && !sceneLike(it)) it.lock = false;   /* 바탕 화면도 바꿀 수 있게 */
+    if (E.rep !== it.id) WEMB2.panels.resetReplace();
     E.rep = it.id; E.repDirty = true;
     if (E.sel.join() !== it.id || E.inner) { E.sel = [it.id]; E.inner = null; E.nid = null; }
     markInner(); drawSel(); hint(); notify('replace');
@@ -952,6 +964,7 @@ WEMB2.editor = (function () {
   function endReplace() {
     if (!E.rep && !E.repMode) return;
     E.rep = null; E.repMode = false; E.repDirty = true;
+    WEMB2.panels.resetReplace();
     markInner(); hint(); notify('replace');
   }
   /* opts.quiet — 알림 없이, opts.batch — 되돌리기 기록은 부른 쪽이 한 번에(질문지 · 디자인 맞추기) */
@@ -975,14 +988,26 @@ WEMB2.editor = (function () {
        - 그 밖의 블록: it.flex(다시 흐름)로 상자에 맞춘다. 짜임이 다시 흐르는 표준 패널은 그 크기로 다시 놓이고,
          고정 짜임 템플릿 패널(it.rw × rh = 원래 크기)은 뿌리(카드)만 상자 모양으로 맞추고 내용은 잘리지 않는 배율로(render.sync)
        - 흐름 배치(L.flow)에서도 같은 자리를 받게 원래 블록의 원래 상자(o) · 역할(pk · krow)을 물려받는다 */
-    WEMB2.fit.swapSize(it, old, { scene: old.slot === 'scene' || sceneLike(old) });
+    WEMB2.fit.swapSize(it, old, { scene: old.slot === 'scene' || sceneLike(old), keepBox: !opts.batch });
     if (it.t === 'comp' && old.nw && (old.flex || old.t === 'comp')) { const k0 = old.w / old.nw; it.nw = Math.round(old.w / k0); it.nh = Math.round(old.h / k0); }
-    if (old.slot) { it.slot = old.slot; it.so = old.so; if (old.fh) it.fh = old.fh; }
+    if (old.slot) {
+      it.slot = old.slot; it.so = old.so;
+      if (old.fh) it.fh = old.fh;
+      if (old.slotSizing || (!opts.batch && E.page.layout)) {
+        it.slotSizing = LY().sizingOf(old);
+        if (old.mh) it.mh = old.mh;
+      }
+    }
+    const devices = Object.entries(old.dev || {}).filter(([, d]) => d?.geo);
+    if (devices.length) it.dev = Object.fromEntries(devices.map(([device, d]) => [device, { geo: { ...d.geo } }]));
+    const stretch = WEMB2.responsive.wideStretch(old);
+    if ((!opts.batch || old.wideStretch != null) && stretch !== WEMB2.responsive.wideStretch(it)) it.wideStretch = stretch;
     if (old.o) it.o = old.o.slice();
     if (old.pk) it.pk = old.pk;
     if (old.krow) it.krow = 1;
     if (old.g) it.g = old.g;
     if (old.hide) it.hide = old.hide;
+    if (old.lock) it.lock = true;
     /* 교체 기준 종류를 이어 간다 — 무엇으로 바꿔 넣든 이 자리의 추천은 처음 종류(헤더 · KPI …) 그대로 */
     const rk = WEMB2.panels && WEMB2.panels.repKindOf ? WEMB2.panels.repKindOf(old) : old.rk;
     if (rk) it.rk = rk;
@@ -991,7 +1016,7 @@ WEMB2.editor = (function () {
     if (E.page.scTargets) E.page.scTargets = E.page.scTargets.filter((t) => String(t.nid || t).indexOf(old.id + ':') !== 0 && t.it !== old.id);
     E.sel = [it.id]; E.inner = null; E.nid = null; E.rep = it.id; E.repDirty = true;
     draw();
-    if (!opts.batch) commit();
+    if (!opts.batch) commit({ replacement: { page: E.page.id, from: old.id, to: it.id } });
     if (opts.quiet) return;
     /* 칸보다 훨씬 큰 블록을 넣어 글자가 많이 작아졌으면 알리고, 같은 디자인 · 같은 용도에서 이 칸에 맞는 블록을 바로 넣을 수 있게 */
     const kk = WEMB2.fit.textK(viewOf(it));
@@ -1212,7 +1237,15 @@ WEMB2.editor = (function () {
       if (b.dataset.ip === 'reset') resetIcon();
     });
     pick.addEventListener('input', filterIcons);
-    pick.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); closeIcons(); } });
+    pick.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') { e.preventDefault(); closeIcons(); return; }
+      const key = e.key.toLowerCase();
+      if (!(e.ctrlKey || e.metaKey) || (key !== 'z' && key !== 'y')) return;
+      e.preventDefault();
+      travel(key === 'y' || e.shiftKey ? 1 : -1);
+      if (!pick.hidden) openIcons(iconPick.btn, true);
+    });
     document.addEventListener('pointerdown', (e) => { if (!pick.hidden && !e.target.closest('#gsIconPick, .gs-ctb [data-c="icon"], #gsMore')) closeIcons(); }, true);
     /* 메뉴 밖을 누르거나 굴리면 닫는다 */
     document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !e.target.closest('#gsMore, .gs-ctb [data-c="more"]')) closeMore(); }, true);
@@ -1294,9 +1327,9 @@ WEMB2.editor = (function () {
   }
   /* 지금 그 자리 아이콘 그림 주소 */
   function iconNow(t) {
-    if (t.block) return (ST().get(t.it.ref) || {}).src || '';
+    if (t.block) return ST().iconSrc(ST().get(t.it.ref));
     const e = ((t.it.edits || {}).icon || {})[t.nid];
-    if (e) return e;
+    if (e) return typeof e === 'string' ? e : ST().iconSrc(ST().get(e.ref));
     const el = R().iconIn(innerEl());
     return (el && el.getAttribute('src')) || '';
   }
@@ -1307,7 +1340,7 @@ WEMB2.editor = (function () {
     const p = $('#gsIconPick', root);
     const old = keep && !p.hidden ? { q: p.querySelector('.gs-ipq').value, top: p.querySelector('.gs-ipl').scrollTop } : null;
     iconPick.t = t; iconPick.btn = btn;
-    const cur = iconNow(t), all = ST().ITEMS.filter((i) => i.cat === 'icon' && i.src);
+    const cur = iconNow(t), all = ST().ITEMS.filter((i) => i.cat === 'icon' && (i.src || i.html));
     const dir = (s) => (/src\/([^/]+)\//.exec(s || '') || [])[1] || '';
     const lib = (ST().get(t.it.ref) || {}).lib, d0 = dir(cur);
     const known = new Set(all.map((i) => i.src)), local = [];
@@ -1319,7 +1352,11 @@ WEMB2.editor = (function () {
     }
     const mine = local.concat(all.filter((i) => (lib && lib !== 'standard' && i.lib === lib) || (d0 && dir(i.src) === d0)));
     const rest = all.filter((i) => !mine.includes(i));
-    const tile = (i) => `<button class="gs-ipt${i.src === cur ? ' on' : ''}" data-id="${esc(i.id)}" data-src="${esc(i.src)}" data-q="${esc(i.name + ' ' + (ST().LIB_NAMES[i.lib] || '') + ' ' + i.src.split('/').pop().replace(/\.\w+$/, '').replace(/[-_]/g, ' '))}" title="${esc(i.name)}"><img src="${esc(i.src)}" alt="" loading="lazy" draggable="false"></button>`;
+    const tile = (i) => {
+      const src = i.src || ST().iconSrc(i);
+      const file = (i.src || i.id).split('/').pop().replace(/\.\w+$/, '').replace(/[-_]/g, ' ');
+      return `<button class="gs-ipt${src === cur ? ' on' : ''}" data-id="${esc(i.id)}" data-src="${esc(i.src)}" data-q="${esc(i.name + ' ' + (ST().LIB_NAMES[i.lib] || '') + ' ' + file)}" title="${esc(i.name)}"><img src="${esc(src)}" alt="" loading="lazy" draggable="false"></button>`;
+    };
     const grid = (l) => `<div class="gs-ipg">${l.map(tile).join('')}</div>`;
     const light = (t.it.theme || E.P.theme) === 'light';
     const edited = !t.block && ((t.it.edits || {}).icon || {})[t.nid];
@@ -1359,8 +1396,16 @@ WEMB2.editor = (function () {
   function pickIcon(id, src) {
     const t = iconPick.t;
     if (!t) return;
-    if (t.block) t.it.ref = id;
-    else { t.it.edits = Object.assign({}, t.it.edits); t.it.edits.icon = Object.assign({}, t.it.edits.icon, { [t.nid]: src }); }
+    const asset = id && ST().get(id);
+    if (t.block) {
+      if (asset?.cat !== 'icon') return;
+      t.it.ref = id;
+    } else {
+      const value = asset?.html ? { ref: id } : src;
+      if (!value) return;
+      t.it.edits = Object.assign({}, t.it.edits);
+      t.it.edits.icon = Object.assign({}, t.it.edits.icon, { [t.nid]: value });
+    }
     draw(); commit();
     openIcons(iconPick.btn, true);
   }
@@ -1725,6 +1770,7 @@ WEMB2.editor = (function () {
     const view = (E.view && E.view.items) || E.items;
     const mates = E.items.filter((i) => i.slot === src.slot && !i.hide);
     if (mates.length < 2) return;
+    delete src.slotSizing;   /* 손잡이로 직접 나눌 때 새 블록의 배치 기준을 쓴다 */
     mates.concat(src).forEach((m) => { delete m.mh; });
     mates.forEach((m) => { const g = view.find((v) => v.id === m.id) || m; m.fh = Math.max(20, Math.round(horiz ? g.w : g.h)); });
     src.fh = Math.max(40, Math.round(horiz ? w : hh));
@@ -2235,13 +2281,14 @@ WEMB2.editor = (function () {
   /* ── 키보드 ── */
   function bindKeys() { if (!bindKeys.on) { bindKeys.on = true; document.addEventListener('keydown', onKey, true); } }
   function onKey(e) {
-    if (!root || !root.isConnected || WEMB2.present.on() || document.querySelector('.gs-modal')) return;
+    if (!root || !root.isConnected || WEMB2.present.on() || document.querySelector('.gs-modal') || e.isComposing) return;
     const ae = document.activeElement;
+    if (e.target.closest?.('#gsIconPick')) return;
     const typing = /INPUT|TEXTAREA|SELECT/.test(ae.tagName) || ae.isContentEditable;
     const mod = e.ctrlKey || e.metaKey;
-    if (typing) return;
     const k = e.key;
-    if (k === 'Escape' && E.rep) { e.preventDefault(); endReplace(); return; }
+    if (k === 'Escape' && E.rep && (!typing || ae.matches('#gsQ, #gsRepLib'))) { e.preventDefault(); endReplace(); return; }
+    if (typing) return;
     if (k === 'F5' || (mod && k === 'Enter')) { e.preventDefault(); WEMB2.present.start(E.P, E.pi); return; }
     if (mod && (k === 'z' || k === 'Z')) { e.preventDefault(); travel(e.shiftKey ? 1 : -1); return; }
     if (mod && (k === 'y' || k === 'Y')) { e.preventDefault(); travel(1); return; }

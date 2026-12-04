@@ -69,9 +69,17 @@ window.WEMB2 = window.WEMB2 || {};
     ws: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="12.5" rx="2"/><path d="M8 20.5h8M12 16.5v4"/><path d="M6.5 8h5M6.5 11h8"/></svg>',
   };
   function openFile(input) {
-    input.onchange = (e) => {
-      const f = e.target.files[0];
-      if (f) f.text().then((t) => { try { const p = WEMB2.store.importText(t); location.hash = '#/p/' + p.id; } catch (err) { WEMB2.toast(err.message, 'err'); } });
+    input.onchange = async () => {
+      const file = input.files[0];
+      if (!file) return;
+      input.value = '';
+      let text;
+      try { text = await file.text(); }
+      catch (e) { WEMB2.toast('파일을 읽을 수 없어요. 파일을 다시 골라 주세요.', 'err'); return; }
+      try {
+        const p = WEMB2.store.importText(text);
+        location.hash = '#/p/' + p.id;
+      } catch (e) { WEMB2.toast(e.message, 'err'); }
     };
   }
   function home() {

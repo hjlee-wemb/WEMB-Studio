@@ -36,7 +36,11 @@ WEMB2.render = (function () {
     const E = it.edits || {};
     Object.keys(E.text || {}).forEach((nid) => { const el = root.querySelector(sel(nid)); if (el) el.textContent = E.text[nid]; });
     (E.hide || []).forEach((nid) => { const el = root.querySelector(sel(nid)); if (el) el.style.setProperty('visibility', 'hidden', 'important'); });
-    Object.keys(E.icon || {}).forEach((nid) => { const el = iconIn(root.querySelector(sel(nid))); if (el) putIcon(el, E.icon[nid]); });
+    Object.entries(E.icon || {}).forEach(([nid, value]) => {
+      const el = iconIn(root.querySelector(sel(nid)));
+      const src = typeof value === 'string' ? value : S().iconSrc(S().get(value?.ref));
+      if (el && src) putIcon(el, src);
+    });
     applyStyles(root, it);
   }
   /* 아이콘 자리 — 그림(img) · svg 자신이거나, 글자 없이 그림 · svg 를 딱 하나 품은 칸이면 그 하나 */

@@ -66,12 +66,22 @@ WEMB2.layout = (function () {
     if (ft) out.push(dtFoot ? { id: 'footer', x: fx, y: H - pad - ft, w: fw, h: ft, label: '하단' } : { id: 'footer', x: x0, y: H - pad - ft, w: cw, h: ft, label: '하단' });
     return out;
   }
-  /* 비율을 지켜야 하는 블록(다시 흐르지 않는 템플릿 블록)만 — 다시 흐르는 · 펼치는 블록은 칸 몫을 그대로 받는다(손잡이 fh 도 따름) */
-  const ratio = (it) => (it.t === 'stock' && it.nw && it.nh && !WEMB2.fit.reflowable(it) ? it.nw / it.nh : 0);
   /* 크기 · 배율 규칙(원래 크기 · 열 배율 · 원래 크기 맞추기)은 app/js/fit.js 한 곳 */
   const F = () => WEMB2.fit;
   const colF = (L) => F().colF(L);
-  const natOf = (it) => F().natOf(it);
+  const fixedFit = (it) => it.slotSizing?.fixed ?? (it.t === 'stock' && !F().reflowable(it));
+  const ratio = (it) => it.slotSizing?.ratio ?? (fixedFit(it) && it.nw && it.nh ? it.nw / it.nh : 0);
+  const natOf = (it) => it.o ? F().natOf(it) : it.slotSizing?.natural || F().natOf(it);
+  const sideNatural = (it) => it.slotSizing?.sideNatural ?? (!!it.flex || it.t !== 'stock');
+  const insetHeader = (it) => it.slotSizing?.insetHeader ?? (it.fill?.k === 'hdr' && F().reflowable(it));
+  /* 교체 뒤에도 같은 자리를 나누도록 기존 블록의 배치 기준을 남긴다. 새 블록은 자신의 짜임으로 그린다. */
+  function sizingOf(it) {
+    return it.slotSizing || {
+      fixed: fixedFit(it), ratio: ratio(it), natural: natOf(it),
+      sideNatural: sideNatural(it), insetHeader: insetHeader(it),
+      wideNatural: it.t === 'stock' && it.fit !== 'cover' && it.nw > 0,
+    };
+  }
   /* 흐름 배치(L.flow — 풀어 깐 템플릿에 틀을 고른 화면). 판 전체를 한 번에 잰다:
      - 원래 크기 = 템플릿에서 잰 상자(it.o) · 스톡 크기 · 기본 부품 크기
      - 틀의 열(col) 하나 = 자리 하나: 블록은 열 폭을 꽉 채우고 위 → 아래로 쌓여 열 높이를 꽉 채운다(열을 다시 쪼개지 않음)
@@ -84,9 +94,8 @@ WEMB2.layout = (function () {
     const S = SA.filter((s) => !s.hollow);
     const gap = +L.gap || 0, pad = +L.pad || 0;
     const listOf = (id) => items.filter((it) => it.slot === id && !it.hide && !it._drag).sort((a, b) => (a.so || 0) - (b.so || 0) || a.y - b.y);
-    const RF = (it) => F().reflowable(it);
     const put = (it, x, y, w, h, k) => {
-      if (it.t === 'stock' && !RF(it)) {
+      if (fixedFit(it)) {
         /* 다시 흐르지 않는 템플릿 블록 — 비율 지켜 상자 안에, 가운데 */
         const nt = natOf(it), q = Math.min(w / nt[0], h / nt[1]);
         x += (w - nt[0] * q) / 2; y += (h - nt[1] * q) / 2; w = nt[0] * q; h = nt[1] * q;
@@ -157,10 +166,10 @@ WEMB2.layout = (function () {
       let spare = 0, rfH = 0;
       list.forEach((it, i) => {
         if (isSmall(it)) return;
-        if (it.t === 'stock' && !RF(it)) { const cap = (s.w * nat[i][1]) / nat[i][0]; if (hs[i] > cap) { spare += hs[i] - cap; hs[i] = cap; } }
+        if (fixedFit(it)) { const cap = (s.w * nat[i][1]) / nat[i][0]; if (hs[i] > cap) { spare += hs[i] - cap; hs[i] = cap; } }
         else rfH += hs[i];
       });
-      if (spare && rfH) list.forEach((it, i) => { if (!isSmall(it) && !(it.t === 'stock' && !RF(it))) hs[i] += (spare * hs[i]) / rfH; });
+      if (spare && rfH) list.forEach((it, i) => { if (!isSmall(it) && !fixedFit(it)) hs[i] += (spare * hs[i]) / rfH; });
       list.forEach((it, i) => {
         let x = s.x, w = s.w;
         if (isSmall(it)) {
@@ -194,7 +203,7 @@ WEMB2.layout = (function () {
       }
       /* 왼쪽 메뉴 칸 — 위에서부터 원래 높이 */
       let y = s.y;
-      list.forEach((it, i) => { const nt = natOf(it); const h = it.flex || it.t !== 'stock' ? nt[1] : s.w * nt[1] / nt[0]; put(it, s.x, y, s.w, h, 1); it.so = i; y += h + gap; });
+      list.forEach((it, i) => { const nt = natOf(it); const h = sideNatural(it) ? nt[1] : s.w * nt[1] / nt[0]; put(it, s.x, y, s.w, h, 1); it.so = i; y += h + gap; });
     });
   }
   /* 칸 안 항목 위치 — 헤더 · 하단은 칸을 가로로 나눠 갖고, 열 · 왼쪽 메뉴는 위에서부터 쌓는다. 장면 칸은 판 전체 */
@@ -229,10 +238,8 @@ WEMB2.layout = (function () {
         else Object.assign(it, { x: Math.round(s.x + off), y: Math.round(p), w: Math.round(side), h: Math.round(len) });
         if (it.t === 'comp') F().setNat(it, cf(s.id));
         /* 표준 템플릿 헤더 — 글자 크기는 원래대로, 가로만 맞춘다(2D 는 좌우 여백 안, 세로 가운데) */
-        if (s.id === 'header' && it.fill && F().reflowable(it)) {
-          if (it.fill.k === 'hdr') { const hh = Math.min(36, s.h); Object.assign(it, { x: s.x + pad, y: Math.round(s.y + (s.h - hh) / 2 + 3), w: Math.round(s.w - pad * 2), h: hh }); }
-          F().setNat(it, 1);
-        }
+        if (s.id === 'header' && insetHeader(it)) { const hh = Math.min(36, s.h); Object.assign(it, { x: s.x + pad, y: Math.round(s.y + (s.h - hh) / 2 + 3), w: Math.round(s.w - pad * 2), h: hh }); }
+        if (s.id === 'header' && (insetHeader(it) || (it.fill && F().reflowable(it)))) F().setNat(it, 1);
         it.so = i;
         p += len + g;
       });
@@ -264,5 +271,5 @@ WEMB2.layout = (function () {
     const r = (s, fill, op, dash) => '<rect x="' + (s.x * k + 0.5).toFixed(1) + '" y="' + (s.y * kh + 0.5).toFixed(1) + '" width="' + Math.max(1, s.w * k - 1).toFixed(1) + '" height="' + Math.max(1, s.h * kh - 1).toFixed(1) + '" rx="1.5" fill="' + fill + '" fill-opacity="' + op + '" stroke="currentColor" stroke-width="1"' + (dash ? ' stroke-dasharray="2 1.5" stroke-opacity=".6"' : '') + '/>';
     return '<svg viewBox="0 0 ' + W + ' ' + Hh + '" width="' + W + '" height="' + Hh + '">' + S.filter((s) => !s.hollow).map((s) => (s.bg ? r(s, 'currentColor', 0.12, true) : r(s, s.id === 'header' || s.id === 'side' ? 'currentColor' : L.dt ? 'currentColor' : 'none', s.id === 'header' || s.id === 'side' ? 0.35 : L.dt ? 0.2 : 0.35))).join('') + '</svg>';
   }
-  return { PRESETS, GROUPS, FILL, slots, apply, slotAt, orderAt, renumber, clone, art, isCol };
+  return { PRESETS, GROUPS, FILL, slots, apply, sizingOf, slotAt, orderAt, renumber, clone, art, isCol };
 })();

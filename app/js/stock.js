@@ -190,12 +190,24 @@ WEMB2.stock = (function () {
     return (ownCache[it.id] = out);
   }
 
+  /* 인라인 아이콘도 IMG · CSS 배경에서 쓸 수 있도록 독립 SVG 이미지 주소로 만든다. */
+  const iconUrls = new Map();
+  function iconSrc(it) {
+    if (it?.cat !== 'icon') return '';
+    if (it.src) return it.src;
+    if (!it.html) return '';
+    if (!iconUrls.has(it.id)) iconUrls.set(it.id, 'data:image/svg+xml,' + encodeURIComponent(it.html));
+    return iconUrls.get(it.id);
+  }
+
   /* 항목 하나를 원래 크기(w × h)로 그린 HTML. 모듈이 아직이면 '' */
   function render(it, theme) {
     const th = theme === 'light' ? 'light' : 'dark';
     if (it.own) {
-      const body = it.html ? uniqIds(ownIds(it)) : '<img src="' + esc(it.src) + '" alt="" draggable="false" data-node-id="' + it.id + ':0" data-name="' + esc(it.name) + '">';
-      return '<div class="hj-asset own-asset" data-theme="' + th + '" style="width:' + it.w + 'px;height:' + it.h + 'px">' + body + '</div>';
+      const icon = it.cat === 'icon';
+      const size = icon ? 'width:100%;height:100%' : 'width:' + it.w + 'px;height:' + it.h + 'px';
+      const body = it.html ? uniqIds(ownIds(it)) : '<img' + (icon ? ' class="v2-icon"' : '') + ' src="' + esc(it.src) + '" alt="" draggable="false" data-node-id="' + it.id + ':0" data-name="' + esc(it.name) + '">';
+      return '<div class="hj-asset own-asset" data-theme="' + th + '" style="' + size + '">' + body + '</div>';
     }
     if (it.cat === 'icon') return '<img class="v2-icon" src="' + esc(it.src) + '" alt="" draggable="false">';
     if (it.cat === 'screen') {
@@ -250,6 +262,6 @@ WEMB2.stock = (function () {
     get: (id) => BY_ID.get(id),
     libs: () => Object.keys(LIB_NAMES).map((k) => ({ key: k, name: LIB_NAMES[k], count: ITEMS.filter((i) => i.lib === k).length })),
     count: (cat) => ITEMS.filter((i) => !cat || i.cat === cat).length,
-    search, render, ready, isReady, esc,
+    search, render, ready, isReady, esc, iconSrc,
   };
 })();

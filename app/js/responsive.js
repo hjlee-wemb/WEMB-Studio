@@ -30,6 +30,7 @@ WEMB2.responsive = (function () {
     return { text: b.text, hide: [...new Set([].concat(b.hide || [], d.hide || []))], style, move: d.move || {} };
   }
   const devGeo = (it, dev) => it.dev && it.dev[dev] && it.dev[dev].geo;
+  const wideStretch = (it) => it.wideStretch ?? it.fit !== 'cover';
 
   /* 그릴 사본 — { items(원래 z 순서), W, H, map(id → 사본) } */
   function derive(P, page, dev) {
@@ -43,18 +44,24 @@ WEMB2.responsive = (function () {
       const ex = W - base.w;
       page.items.forEach((it) => {
         const o = devGeo(it, dev);
-        if (it.w >= base.w * 0.9 && it.fit !== 'cover') {
+        let d;
+        if (it.w >= base.w * 0.9 && wideStretch(it)) {
+          const w = (!it.slot || !page.layout ? o?.w : null) ?? it.w + ex;
           const s = it.nw ? it.w / it.nw : 1;
-          const st = it.t === 'stock' && WEMB2.stock.get(it.ref);
+          const extra = (w - it.w) / s;
+          const st = it.fit !== 'cover' && it.t === 'stock' && WEMB2.stock.get(it.ref);
           /* fluid(WEMB 표준 = V1 flex · grid 화면)은 칸만 넓히면 스스로 다시 놓인다 — 제약식 보정은 Figma 절대 배치 템플릿에만 */
-          const d = mk(it, { w: it.w + ex, nw: it.nw ? it.nw + ex / s : it.nw, _lay: st && !st.fluid ? { mode: 'stretch', extra: Math.round(ex / s) } : null });
-          if (o) Object.assign(d, { x: o.x, y: o.y });
+          d = mk(it, { w, nw: it.nw && it.fit !== 'cover' ? it.nw + extra : it.nw, _lay: st && !st.fluid && extra > 0 ? { mode: 'stretch', extra: Math.round(extra) } : null });
+          if (it.slotSizing?.wideNatural) {
+            const size = it.slotSizing, k = w / it.w;
+            d.slotSizing = { ...size, ratio: size.ratio * k, natural: [size.natural[0] * k, size.natural[1]] };
+          }
         } else {
           const c = it.x + it.w / 2;
           const dx = c < base.w / 3 ? 0 : c > (base.w * 2) / 3 ? ex : ex / 2;
-          const d = mk(it, { x: Math.round(it.x + dx) });
-          if (o) Object.assign(d, { x: o.x, y: o.y, w: o.w, h: o.h != null ? o.h : d.h });
+          d = mk(it, { x: Math.round(it.x + dx) });
         }
+        if (o) Object.assign(d, { x: o.x ?? d.x, y: o.y ?? d.y, w: o.w ?? d.w, h: o.h ?? d.h });
       });
       /* 화면 틀 — 와이드에선 넓어진 판으로 칸을 다시 나눠 칸 안 부품이 따라 흐른다 */
       if (page.layout && WEMB2.layout) WEMB2.layout.apply([...map.values()], page.layout, W, DEV.wide.h);
@@ -142,5 +149,5 @@ WEMB2.responsive = (function () {
       return;
     }
   }
-  return { DEV, derive, layout, mergeEdits };
+  return { DEV, derive, layout, mergeEdits, wideStretch };
 })();

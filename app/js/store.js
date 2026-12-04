@@ -16,10 +16,11 @@ WEMB2.store = (function () {
   const KEY = (id) => 'wembs-p:' + id;
   const uid = (p) => (p || '') + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
   const now = () => new Date().toISOString();
+  const SAVE_ERROR = '브라우저 저장 공간이 모자라요 — 큰 그림을 줄이거나 파일로 내보내 주세요.';
   const read = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
-  function write(k, v) {
+  function write(k, v, quiet) {
     try { localStorage.setItem(k, JSON.stringify(v)); return true; }
-    catch (e) { WEMB2.toast && WEMB2.toast('브라우저 저장 공간이 모자라요 — 큰 그림을 줄이거나 파일로 내보내 주세요.', 'err'); return false; }
+    catch (e) { if (!quiet && WEMB2.toast) WEMB2.toast(SAVE_ERROR, 'err'); return false; }
   }
 
   const newPage = (name) => ({ id: uid('pg'), name: name || '새 화면', bg: null, items: [], pins: [] });
@@ -47,12 +48,11 @@ WEMB2.store = (function () {
       from: p.from || '',
       createdAt: p.createdAt, updatedAt: p.updatedAt };
   }
-  function save(p) {
+  function save(p, quiet) {
     p.updatedAt = now();
-    if (!write(KEY(p.id), p)) return false;
     const l = read(LIST, []).filter((x) => x.id !== p.id);
     l.push(meta(p));
-    return write(LIST, l);
+    return write(KEY(p.id), p, quiet) && write(LIST, l, quiet);
   }
   function create(name, theme) {
     const p = { v: 2, id: uid('p'), name: name || '새 프로젝트', theme: theme || 'dark', size: { w: 1920, h: 1080 }, globals: {}, assets: [], pages: [newPage('화면 1')], createdAt: now(), updatedAt: now() };
@@ -83,13 +83,37 @@ WEMB2.store = (function () {
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
+  const record = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  const optionalRecords = (v) => v == null || (Array.isArray(v) && v.every(record));
+  function validPage(g) {
+    return record(g) && ((typeof g.id === 'string' && g.id.length > 0) || Array.isArray(g.items)) &&
+      optionalRecords(g.items) && optionalRecords(g.pins) &&
+      (g.layout == null || (record(g.layout) && ['cols', 'c0', 'hollow'].every((k) => g.layout[k] == null || Array.isArray(g.layout[k])))) &&
+      (g.groups == null || (record(g.groups) && Object.values(g.groups).every(record)));
+  }
   function importText(txt) {
-    const d = JSON.parse(txt);
-    if (!d || d.format !== 'wemb-studio-v2' || !Array.isArray(d.pages)) throw new Error('V2 프로젝트 파일이 아니에요');
+    let d;
+    try { d = JSON.parse(txt); }
+    catch (e) { throw new Error('프로젝트 파일을 읽을 수 없어요. 내보낸 .wemb2.json 파일을 골라 주세요.'); }
+    if (!record(d) || d.format !== 'wemb-studio-v2') throw new Error('V2 프로젝트 파일이 아니에요');
+    if (!Array.isArray(d.pages) || !d.pages.every(validPage) || !optionalRecords(d.assets) ||
+        (d.globals != null && !record(d.globals)) ||
+        (d.size != null && (!record(d.size) || ![d.size.w, d.size.h].every((v) => Number.isFinite(v) && v > 0)))) {
+      throw new Error('프로젝트 파일의 화면 또는 블록 정보가 손상됐어요. 원본 파일을 다시 내보내 주세요.');
+    }
+    d.pages = d.pages.length ? d.pages.map((g, i) => ({
+      ...g, id: g.id || uid('pg'), name: g.name || '화면 ' + (i + 1), items: g.items || [], pins: g.pins || [],
+    })) : [newPage('화면 1')];
+    d.name = typeof d.name === 'string' && d.name.trim() ? d.name : '새 프로젝트';
+    d.theme = d.theme === 'light' ? 'light' : 'dark';
     delete d.format;
     d.id = uid('p'); /* 같은 파일을 두 번 열어도 덮어쓰지 않는다 */
     d.createdAt = d.createdAt || now();
-    save(d);
+    if (!save(d, true)) {
+      /* 본문을 쓴 뒤 목록 저장에 실패하면 이번 가져오기에서 만든 본문만 걷는다. */
+      try { localStorage.removeItem(KEY(d.id)); } catch (e) {}
+      throw new Error(SAVE_ERROR);
+    }
     return d;
   }
 

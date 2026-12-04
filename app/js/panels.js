@@ -16,6 +16,7 @@ WEMB2.panels = (function () {
 
   function mount(editor, r) {
     E = editor; root = r;
+    resetReplace();
     left = $('#gsLeftBody', root); right = $('#gsRight', root);
     $('#gsRail', root).addEventListener('click', (e) => {
       const b = e.target.closest('[data-panel]'); if (!b) return;
@@ -36,7 +37,13 @@ WEMB2.panels = (function () {
   const busy = (box) => box && box.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
   function onChange(why) {
     if (!E.P) return;
-    if (E.rep) { const tg = E.inner || (E.sel.length === 1 ? E.sel[0] : null); if (tg && tg !== E.rep && E.byId(tg)) { E.rep = tg; E.repDirty = true; rep.tab = 'rec'; rep.lib = ''; rep.shown = 60; E.markInner(); E.drawSel(); } }
+    if (E.rep) {
+      const target = E.inner || (E.sel.length === 1 ? E.sel[0] : null);
+      if (target && target !== E.rep && E.byId(target)) {
+        E.rep = target; E.repDirty = true;
+        resetReplace(); E.markInner(); E.drawSel();
+      } else if (!E.byId(E.rep)) E.endReplace();
+    }
     if (E.repDirty) { E.repDirty = false; if (E.rep && (leftPanel !== 'blocks' || $('#gsLeft', root).hidden)) setLeft('blocks'); else if (leftPanel === 'blocks' && !$('#gsLeft', root).hidden) fillBlocks(true); }
     const n = E.P.pages.reduce((k, g) => k + g.pins.filter((p) => !p.done).length, 0);
     $('#gsFbBadge', root).textContent = n || '';
@@ -170,7 +177,7 @@ WEMB2.panels = (function () {
       const cr = e.target.closest('[data-colreset]');
       if (cr) { E.colReset(cr.dataset.colreset); return; }
       const rt = e.target.closest('[data-rtab]');
-      if (rt) { rep.tab = rt.dataset.rtab; rep.lib = ''; rep.shown = 60; fillBlocks(); return; }
+      if (rt) { resetReplace(rt.dataset.rtab); fillBlocks(); return; }
       if (e.target.closest('[data-repmore]')) { rep.shown += 60; fillBlocks(true); return; }
       if (E.rep) { const rc = e.target.closest('[data-sid]'); if (rc && !rc.dataset.sid.startsWith('frame:')) { E.replaceWith(rc.dataset.sid); return; } }
       const g = e.target.closest('[data-bkg]');
@@ -201,6 +208,11 @@ WEMB2.panels = (function () {
   }
   /* ── 블록 교체 모드 — 캔버스에서 고른 블록(E.rep)을 쌓아 둔 자산으로 바꾼다. 같은 자리 · 같은 칸에 들어가고, 비율이 가까운 것부터 보인다 ── */
   const rep = { tab: 'rec', lib: '', shown: 60 };
+  function resetReplace(tab = 'rec') {
+    rep.tab = tab;
+    rep.lib = '';
+    rep.shown = 60;
+  }
   const NOT_SCENE = /팝업|목록|검색|편집|메타|열기|나의|조회|섹션|사이트맵|미니맵/;
   const SCENE_RE = /3d|장면|조감|평면|지도|도면|건물|외관|무대|맵|map|scene|배치도|계통도|현장/i;
   /* 자리마다 '그 자리에 통째로 들어갈 블록'만 고른다. 이름 낱말만 보면 표의 헤더(머리줄) · 표 행 · 툴바까지 걸리므로
@@ -272,7 +284,7 @@ WEMB2.panels = (function () {
     const g = t.rb ? { w: t.rb[0], h: t.rb[1] } : E.geoOf(t), ar = g.w / Math.max(1, g.h);
     const kind = repKind(t);
     const tabs = tabsOf(kind), grp = groupOf(kind);
-    if (rep.tab === 'rec' || !tabs.some(([k]) => k === rep.tab)) rep.tab = 'k:' + kind;   /* 처음은 이 자리 종류 탭 */
+    if (!tabs.some(([k]) => k === rep.tab)) resetReplace('k:' + kind);   /* 처음은 이 자리 종류 탭 */
     const q = stock.q.trim();
     const prev = $('#gsGrid', left);
     const sc = prev ? prev.scrollTop : 0;
@@ -1410,5 +1422,5 @@ WEMB2.panels = (function () {
     d.addEventListener('click', (e) => { if (e.target === d) close(); });
   }
 
-  return { mount, docs, drawAiBoard, aiEmpty, aiSend: (t) => aiSend(t), setLeft: (p) => setLeft(p), repKindOf: (t) => repKind(t), stockKind, REC, isColBlock: colBlock, refresh: () => renderLeft('change') };
+  return { mount, docs, drawAiBoard, aiEmpty, aiSend: (t) => aiSend(t), setLeft: (p) => setLeft(p), resetReplace, repKindOf: (t) => repKind(t), stockKind, REC, isColBlock: colBlock, refresh: () => renderLeft('change') };
 })();

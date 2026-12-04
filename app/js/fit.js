@@ -59,13 +59,14 @@ WEMB2.fit = (function () {
   function setNat(it, k) {
     if ((it.t === 'stock' && reflowable(it)) || (it.t === 'comp' && it.kind !== 'scene')) { it.nw = Math.round(it.w / k); it.nh = Math.round(it.h / k); }
   }
-  /* 교체 — 새 블록이 원래 블록 상자를 그대로 받는다. 화면 통째는 비율 지켜 가운데, 장면 칸은 cover, 나머지는 상자에 맞춘다 */
+  /* 교체 — 장면 칸은 cover, 화면 통째는 비율 지켜 가운데, 나머지는 상자에 맞춘다. */
   function swapSize(it, old, opt) {
     Object.assign(it, { x: old.x, y: old.y, w: old.w, h: old.h });
     if (it.t !== 'stock') return;
     const s = asset(it);
     if (opt.scene) { it.fit = 'cover'; return; }
     if (s.cat === 'screen') {
+      if (opt.keepBox) return;   /* 직접 교체는 바깥 상자를 남기고 내부에서 맞춘다 */
       const k = Math.min(old.w / it.nw, old.h / it.nh);
       it.w = Math.round(it.nw * k); it.h = Math.round(it.nh * k);
       it.x = Math.round(old.x + (old.w - it.w) / 2); it.y = Math.round(old.y + (old.h - it.h) / 2);
