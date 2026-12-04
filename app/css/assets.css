@@ -1,0 +1,356 @@
+/* V2 — 템플릿 부품(살아 있는 DOM) 공통 규칙. css/studio/authoring.css 575-827 에서 그대로 옮겼다 — 고칠 때 양쪽을 맞출 것 */
+/* ── 한진 화면 컴포넌트(살아 있는 DOM) 에셋 ──
+   시안 CSS(.hjX-root …)를 그대로 쓰되, 화면 뿌리가 갖는 '화면 전체를 덮는' 성질만 끈다.
+   배경도 끄므로 썸네일 바탕은 투명하다 — 컴포넌트 자신의 면색만 보인다. */
+.hj-asset.hjc-root,
+.hj-asset.hjg-root,
+.hj-asset.hju-root,
+.hj-asset.hno2-root,
+.hj-asset.hnc1-root,
+.hj-asset.hnc2-root,
+.hj-asset.hnm-root,
+.hj-asset.hni1-root,
+.hj-asset.hni2-root,
+.hj-asset.hne-root,
+.hj-asset.hnn1-root,
+.hj-asset.hnn2-root,
+.hj-asset.hnn3-root,
+.hj-asset.hnf-root,
+.hj-asset.hns1-root,
+.hj-asset.hns2-root,
+.hj-asset.hnl-root,
+.hj-asset.pkm-root,
+.hj-asset.pka-root,
+.hj-asset.pko-root,
+.hj-asset.pkr-root,
+.hj-asset.pkf-root,
+.hj-asset.pkd-root,
+.hj-asset.pks1-root,
+.hj-asset.pks4-root,
+.hj-asset.shm-root,
+.hj-asset.sha-root,
+.hj-asset.shi-root,
+.hj-asset.shd-root,
+.hj-asset.pfo-root,
+.hj-asset.tcm-root,
+.hj-asset.tcs-root,
+.hj-asset.tcp-root,
+.hj-asset.tcv-root,
+.hj-asset.tcc-root,
+.hj-asset.tce-root,
+.hj-asset.tcn-root,
+.hj-asset.tcu-root,
+.hj-asset.tca-root,
+.hj-asset.tcq-root,
+.hj-asset.tvt-root,
+.hj-asset.tvo-root,
+.hj-asset.tvs-root,
+.hj-asset.tvm-root,
+.hj-asset.tcl-root,
+.hj-asset.nbw-root,
+.hj-asset.nbs-root,
+.hj-asset.nbe-root,
+.hj-asset.nbk-root,
+.hj-asset.nbl-root,
+.hj-asset.nbg-root,
+.hj-asset.nbm-root,
+.hj-asset.nbt-root,
+.hj-asset.nbu-root,
+.hj-asset.nbp-root,
+.hj-asset.nbo-root,
+.hj-asset.dwm-root,
+.hj-asset.dwn-root,
+.hj-asset.dws-root,
+.hj-asset.dwp-root,
+.hj-asset.dwa-root,
+.hj-asset.dwb-root,
+.hj-asset.dwv-root,
+.hj-asset.dwo-root,
+.hj-asset.dwr-root,
+.hj-asset.dwe-root,
+.hj-asset.dwh-root,
+.hj-asset.dwi-root,
+.hj-asset.dwc-root,
+.hj-asset.dwk-root,
+.hj-asset.dww-root,
+.hj-asset.dwd-root,
+.hj-asset.dwt-root,
+.hj-asset.dwu-root,
+.hj-asset.ofha-root,
+.hj-asset.ofhb-root,
+.hj-asset.ofhc-root,
+.hj-asset.ofhd-root,
+.hj-asset.ofhe-root,
+.hj-asset.ofla-root,
+.hj-asset.oflb-root,
+.hj-asset.oflc-root,
+.hj-asset.ofld-root,
+.hj-asset.ofle-root,
+.hj-asset.oflf-root,
+.hj-asset.oflg-root,
+.hj-asset.oflh-root,
+.hj-asset.ofli-root,
+.hj-asset.oflj-root,
+.hj-asset.oflk-root,
+.hj-asset.ofoa-root,
+.hj-asset.ofob-root,
+.hj-asset.ofoc-root,
+.hj-asset.ofod-root,
+.hj-asset.ofoe-root,
+.hj-asset.ofof-root,
+.hj-asset.ofog-root,
+.hj-asset.ofba-root,
+.hj-asset.ofbb-root,
+.hj-asset.ofbc-root,
+.hj-asset.ofbd-root,
+.hj-asset.ofbe-root,
+.hj-asset.ofpa-root,
+.hj-asset.ofpb-root,
+.hj-asset.ofpc-root,
+.hj-asset.ofpd-root,
+.hj-asset.ofpe-root,
+.hj-asset.ofra-root,
+.hj-asset.ofrb-root,
+.hj-asset.ofrc-root,
+.hj-asset.ofrd-root,
+.hj-asset.ofca-root,
+.hj-asset.ofcb-root,
+.hj-asset.ofcc-root,
+.hj-asset.ofcd-root,
+.hj-asset.ofce-root,
+.hj-asset.ofcf-root,
+.hj-asset.ofcg-root,
+.hj-asset.ofch-root,
+.hj-asset.ofci-root,
+.hj-asset.ofma-root,
+.hj-asset.ofmb-root,
+.hj-asset.ofmc-root,
+.hj-asset.ofmd-root,
+.hj-asset.ofme-root,
+.hj-asset.ofmf-root,
+.hj-asset.ofmg-root,
+.hj-asset.ofmh-root,
+.hj-asset.gmm-root,
+.hj-asset.gmg-root,
+.hj-asset.gmw-root,
+.hj-asset.gma-root,
+.hj-asset.gmc-root,
+.hj-asset.ipm-root,
+.hj-asset.ipn-root,
+.hj-asset.ips-root,
+.hj-asset.ipf-root,
+.hj-asset.ipv-root,
+.hj-asset.iph-root,
+.hj-asset.ipe-root,
+.hj-asset.ipy-root,
+.hj-asset.ipt-root,
+.hj-asset.pdm-root,
+.hj-asset.pdw-root,
+.hj-asset.pds-root,
+.hj-asset.pde-root,
+.hj-asset.pdp-root,
+.hj-asset.pdb-root,
+.hj-asset.pdf-root,
+.hj-asset.pdo-root,
+.hj-asset.pdy-root,
+.hj-asset.pdl-root,
+.hj-asset.ccm-root,
+.hj-asset.ccl-root,
+.hj-asset.ccd-root,
+.hj-asset.cce-root,
+.hj-asset.ccf-root,
+.hj-asset.ccta-root,
+.hj-asset.cctb-root,
+.hj-asset.cctc-root,
+.hj-asset.ccto-root,
+.hj-asset.ovm-root,
+.hj-asset.ovn-root,
+.hj-asset.ovt-root,
+.hj-asset.ovw-root,
+.hj-asset.ovp-root,
+.hj-asset.ovq-root,
+.hj-asset.ovs-root,
+.hj-asset.ovr-root,
+.hj-asset.ovd-root,
+.hj-asset.ovk-root,
+.hj-asset.ove-root,
+.hj-asset.fmm-root,
+.hj-asset.fmd-root,
+.hj-asset.fme-root,
+.hj-asset.fms-root,
+.hj-asset.fmq-root,
+.hj-asset.dmm-root,
+.hj-asset.dmp-root,
+.hj-asset.dmw-root,
+.hj-asset.dma-root,
+.hj-asset.dme-root,
+.hj-asset.dmc-root,
+.hj-asset.dmi-root,
+.hj-asset.dms-root,
+.hj-asset.dmx-root,
+.hj-asset.bem-root,
+.hj-asset.bef-root,
+.hj-asset.dwl-root {
+  position: relative;
+  inset: auto;
+  overflow: visible;
+  background: none;
+  z-index: auto;
+  flex: 0 0 auto;
+  transform: scale(var(--k, 1));
+  transform-origin: center center;
+}
+/* 화면 전체를 덮는 배경 층은 썸네일에서 걷어낸다 — 바탕은 무조건 투명해야 한다.
+   (컴포넌트 자신의 면색·테두리는 그대로 남는다) */
+.hj-asset > [data-name="Background"],
+.hj-asset > [data-name="Base"] {
+  display: none !important;
+}
+/* 컴포넌트 뿌리는 화면 좌표에 절대배치돼 있다 — 그 자리 지정만 풀고 속은 그대로 둔다 */
+.hj-asset > * {
+  position: relative !important;
+  left: auto !important;
+  top: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  margin: 0 !important;
+  transform: none !important;
+}
+/* STATCOM 등록물 — 화면에서는 부모의 flex 가 늘려 주던 칸이라, 잘라 오면 폭 · 높이가 줄어든다(스파크라인 1px, 알림 판 51px).
+   잰 크기(data-hjw/h)를 뿌리가 갖고 있으니 그대로 채운다 */
+.hj-asset.tc-asset > :not(.hj-ofs) {
+  width: 100% !important;
+  height: 100% !important;
+}
+/* 도면관리 등록물 — 가운데 정렬 판의 translate 도 자리 지정이다 */
+.hj-asset.dw-asset > :not(.hj-ofs) {
+  translate: none !important;
+}
+/* 가스 모니터링 등록물 — 인라인 SVG 의 overlay 섞기 층(Ack 단추 윗면 빛)은 화면에선 패널 바탕과 섞이지만,
+   사본은 배율(transform)로 따로 떨어진 층이라 섞을 바탕이 없어 흰 반쪽이 된다 → 옅은 흰빛으로 */
+.hj-asset.gm-asset use[style*="mix-blend-mode"] {
+  mix-blend-mode: normal !important;
+  opacity: 0.12;
+}
+/* GROUP 등록물(신한카드 종합현황 위젯) — 상자 없는 위젯의 자식은 화면 좌표라, 화면 판째 당겨 위젯 자리만 보인다.
+   위 '> *' 규칙보다 구체적이라 이 자리 지정이 이긴다 */
+.hj-asset > .hj-ofs {
+  position: absolute !important;
+  left: calc(var(--hjox, 0px) * -1) !important;
+  top: calc(var(--hjoy, 0px) * -1) !important;
+  /* 기본은 화면 판 크기, 부모가 작은 판인 묶음은 등록 목록의 ow · oh(자식 % 위치의 기준) */
+  width: var(--hjow, 1920px);
+  height: var(--hjoh, 1080px);
+  pointer-events: none;
+}
+.hj-asset > .hj-ofs > * {
+  pointer-events: auto;
+}
+/* 화면 판(1920x1080)은 위젯보다 훨씬 커서 그대로 두면 패널에 넣었을 때 스크롤 넘침을 만든다 — 위젯 둘레에서 자른다
+   (그림자 · 빛이 잘리지 않게 여유를 둔다) */
+.hj-asset.hj-grp {
+  overflow: clip !important;
+  overflow-clip-margin: 24px;
+}
+
+/* WEMB 표준(V1 기본 화면) 블록 — 그리드 칸이 정하던 크기를 블록 상자 크기로 채운다. 조상은 display:contents 껍데기 */
+.hj-asset.std-asset { position: relative; overflow: visible; }
+.hj-asset.std-asset [data-std-blk] {
+  position: relative !important; inset: auto !important; margin: 0 !important; transform: none !important;
+  width: 100% !important; height: 100% !important; box-sizing: border-box;
+}
+
+/* 표준 블록에 고객 말을 채운 것(app/js/stdtpl.js) — 모양은 템플릿 그대로, 칸 크기에 맞게만 */
+.hj-asset.std-asset .std-fill { animation: none !important; }
+.hj-asset.std-asset .std-fill .ph h3 { white-space: nowrap; }
+.hj-asset.std-asset .std-fill .pbody { min-height: 0; -webkit-mask-image: none !important; mask-image: none !important; }
+.hj-asset.std-asset .std-fill .val { white-space: nowrap; }
+.hj-asset.std-asset .std-fill .val .std-u { font-size: .5em; font-weight: 600; margin-left: .22em; color: var(--text-weak); }
+.hj-asset.std-asset .std-fill .val .std-u.pc { margin-left: .06em; }
+.hj-asset.std-asset .std-fill.kpi:not(.std-card) { padding: 4px 26px !important; }
+.hj-asset.std-asset .std-fill.kpi.std-first:not(.std-card) { padding-left: 4px !important; }
+.hj-asset.std-asset .std-fill.std-card { padding: 8px 22px !important; }
+.hj-asset.std-asset .std-fill .std-co { font-size: 17px; font-weight: 800; letter-spacing: -.02em; color: var(--text-strong); white-space: nowrap; }
+.hj-asset.std-asset .std-fill .dt-table { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-weak) 45%, transparent) transparent; }
+.hj-asset.std-asset .std-fill.kpi { display: flex; flex-direction: column; justify-content: center; }
+.hj-asset.std-asset .std-fill.kpi .lab { white-space: nowrap; }
+.hj-asset.std-asset .std-fill.std-first::before { display: none !important; }
+.hj-asset.std-asset .std-fill.std-div::before { content: "" !important; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 2px; height: 62%; background: var(--point-main); border-radius: 2px; }
+.hj-asset.std-asset .std-fill.std-card { background: var(--panel-bg, var(--bg-surface)); border: var(--panel-border-w, 1px) solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--panel-shadow, none); }
+.hj-asset.std-asset .std-fill.is-glass { background: color-mix(in srgb, var(--panel-bg, var(--bg-surface)) 80%, transparent); border-color: color-mix(in srgb, var(--text-strong) 20%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.hj-asset.std-asset .std-fill .andon { height: 100%; }
+.hj-asset.std-asset .std-fill .atile { min-width: 0; overflow: hidden; }
+.hj-asset.std-asset .std-fill .atile .ln { white-space: nowrap; display: flex; align-items: center; gap: 6px; }
+.hj-asset.std-asset .std-fill .atile .ln i { flex: 0 0 auto; position: static; margin: 0; }
+.hj-asset.std-asset .std-fill .logrow > span:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 0; }
+.hj-asset.std-asset .std-fill td, .hj-asset.std-asset .std-fill th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hj-asset.std-asset .std-fill .prow .nm, .hj-asset.std-asset .std-fill .hbrow .nm, .hj-asset.std-asset .std-fill .blrow .nm, .hj-asset.std-asset .std-fill .gtrow .nm, .hj-asset.std-asset .std-fill .heat .rl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 분자 블록 — 템플릿 화면 안 노드를 잘라 온 것. 뿌리 시트의 '화면을 덮는' 성질을 끄고(어느 템플릿이든) 자리 지정만 푼다 */
+.hj-asset.mol-asset { position: relative !important; inset: auto !important; overflow: visible !important; background: none !important; z-index: auto !important; flex: 0 0 auto; }
+.hj-asset.mol-asset > * { position: relative !important; inset: auto !important; margin: 0 !important; transform: none !important; translate: none !important; }
+
+/* 따로 등록한 에셋(SK하이닉스 인라인 SVG · 그림 파일) — 상자를 꽉 채운다 */
+.hj-asset.own-asset { position: relative; overflow: visible; }
+.hj-asset.own-asset > svg, .hj-asset.own-asset > img { display: block; width: 100%; height: 100%; }
+
+/* WEMB Studio 로고(기업 로고 대신) — Figma JtsICEVZgtSgLzLZ4kw8OR 91:2496: 로고 칩 38.55 + 9.64 간격 + 'WEMB Studio' Pretendard GOV Bold 24.1px 흰색 */
+.v2-brand { width: auto !important; height: 38.554px !important; display: flex !important; align-items: center; gap: 9.639px; }
+.v2-brand > .v2-brand-chip { flex: 0 0 auto; display: block; position: static; }
+.v2-brand > .v2-brand-text { margin: 0; font-family: "Pretendard GOV", Pretendard, sans-serif; font-weight: 700; font-size: 24.096px; letter-spacing: -0.4819px; line-height: normal; color: #fff; white-space: nowrap; }
+
+/* 표준 블록 안쪽 — AI 가 채우는 요약 · 흐름(stdtpl.js) */
+.hj-asset.std-asset .std-fill .plot, .hj-asset.std-asset .std-fill .std-trend .p, .hj-asset.std-asset .std-fill .std-spark { position: relative; overflow: visible; }
+.hj-asset.std-asset .std-fill .std-dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 22%, transparent); pointer-events: none; }
+.hj-asset.std-asset .std-fill .std-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 4px 8px; min-width: 0; }
+.hj-asset.std-asset .std-fill .std-top .clegend { margin: 0; flex: 0 0 auto; }
+.hj-asset.std-asset .std-fill .std-stats { display: flex; gap: 22px; margin: 0 4px 10px; min-width: 0; overflow: hidden; }
+.hj-asset.std-asset .std-fill .std-top .std-stats { margin: 0; }
+.hj-asset.std-asset .std-fill .std-stats .r { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; font-size: 12px; color: var(--text-weak); }
+.hj-asset.std-asset .std-fill .std-stats .r b { font-size: 14px; font-weight: 700; color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.hj-asset.std-asset .std-fill .std-stats .r i { font-style: normal; font-size: 11px; color: var(--text-weak); }
+.hj-asset.std-asset .std-fill .std-list { display: flex; flex-direction: column; gap: 4px; margin-top: 14px; flex: 0 0 auto; }
+.hj-asset.std-asset .std-fill .std-list .r { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 13px; color: var(--text-weak); background: var(--bg-accent, color-mix(in srgb, var(--text-strong) 4%, transparent)); border-radius: 4px; white-space: nowrap; }
+.hj-asset.std-asset .std-fill .std-list .r b { margin-left: auto; font-weight: 700; color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.hj-asset.std-asset .std-fill .std-list .r i { order: 1; font-style: normal; font-size: 12px; color: var(--text-weak); margin-left: 8px; }
+.hj-asset.std-asset .std-fill .std-list .r i ~ b { margin-left: 0; }
+.hj-asset.std-asset .std-fill .std-side { display: flex; align-items: center; gap: 20px; flex: 1 1 0; min-height: 0; padding: 0 6px; }
+.hj-asset.std-asset .std-fill .std-side .mini-row { flex: 0 0 46%; }
+.hj-asset.std-asset .std-fill .std-side .std-list { flex: 1 1 0; margin: 0; min-width: 0; }
+.hj-asset.std-asset .std-fill .std-gsub { font-size: 12px; color: var(--text-weak); white-space: nowrap; }
+.hj-asset.std-asset .std-fill .std-gsub b { color: var(--point-main); font-weight: 600; }
+.hj-asset.std-asset .std-fill .std-cnt { display: flex; gap: 16px; height: 22px; margin: 0 4px 8px; align-items: center; font-size: 12.5px; color: var(--text-weak); overflow: hidden; white-space: nowrap; }
+.hj-asset.std-asset .std-fill .std-cnt span { display: inline-flex; align-items: center; gap: 6px; }
+.hj-asset.std-asset .std-fill .std-cnt i { width: 7px; height: 7px; border-radius: 50%; }
+.hj-asset.std-asset .std-fill .std-cnt em { font-style: normal; }
+.hj-asset.std-asset .std-fill .std-cnt b { color: var(--text-strong); font-weight: 700; }
+.hj-asset.std-asset .std-fill .std-top-v { position: absolute; transform: translateX(-50%); padding-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--text-strong); white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; }
+.hj-asset.std-asset .std-fill .std-now { position: absolute; top: -7px; bottom: -7px; width: 0; border-left: 1px dashed var(--point-sub); pointer-events: none; }
+.hj-asset.std-asset .std-fill .std-hint { margin-left: auto; }
+.hj-asset.std-asset .std-fill.kpi .std-spark { position: absolute; right: 24px; top: 26%; bottom: 20%; }
+.hj-asset.std-asset .std-fill.kpi .std-spark svg, .hj-asset.std-asset .std-fill .std-trend svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: visible; }
+.hj-asset.std-asset .std-fill.kpi.std-tall { justify-content: flex-start; padding: 26px 30px 22px !important; }
+.hj-asset.std-asset .std-fill.kpi.std-tall .lab { font-size: 16px; }
+.hj-asset.std-asset .std-fill.kpi.std-tall .kchg { font-size: 15px; margin-top: 10px; }
+.hj-asset.std-asset .std-fill.kpi.std-tall .sub { font-size: 14px; }
+.hj-asset.std-asset .std-fill.kpi.std-tall .std-u { font-size: .42em; }
+.hj-asset.std-asset .std-fill .std-trend { flex: 1 1 0; min-height: 60px; margin-top: 22px; display: grid; grid-template-columns: auto 1fr; grid-template-rows: 1fr 16px; gap: 6px 12px; font-size: 12px; color: var(--text-weak); }
+.hj-asset.std-asset .std-fill .std-trend .y { display: flex; flex-direction: column; justify-content: space-between; text-align: right; }
+.hj-asset.std-asset .std-fill .std-trend .x { grid-column: 2; display: flex; justify-content: space-between; white-space: nowrap; }
+.hj-asset.std-asset .std-fill .std-cams { display: grid; gap: 8px; height: 100%; grid-auto-rows: minmax(0, 1fr); }
+.hj-asset.std-asset .std-fill .std-cam { position: relative; border-radius: var(--radius-panel, 8px); overflow: hidden; background-color: #0b0d14; background-repeat: no-repeat; min-width: 0; min-height: 0; }
+.hj-asset.std-asset .std-fill .std-cam .bar { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 10px; padding: 8px 12px 22px; color: #fff; font-size: 12px; white-space: nowrap; background: linear-gradient(180deg, rgba(0, 0, 0, .62), rgba(0, 0, 0, 0)); }
+.hj-asset.std-asset .std-fill .std-cam .bar b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.hj-asset.std-asset .std-fill .std-cam .bar i { font-style: normal; opacity: .8; margin-left: auto; font-variant-numeric: tabular-nums; }
+.hj-asset.std-asset .std-fill .std-cam .bar em { font-style: normal; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; padding: 2px 7px; border-radius: 3px; background: #dc2626; }
+.hj-asset.std-asset .std-fill .std-cam.off { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: color-mix(in srgb, var(--text-strong) 5%, var(--bg-surface, #12141d)); border: 1px dashed color-mix(in srgb, var(--text-weak) 36%, transparent); color: var(--text-weak); box-sizing: border-box; }
+.hj-asset.std-asset .std-fill .std-cam.off svg { width: 56px; height: 56px; color: var(--point-main); opacity: .8; }
+.hj-asset.std-asset .std-fill .std-cam.off > span { font-size: 13px; }
+.hj-asset.std-asset .std-fill .std-cam.off .bar { background: none; color: var(--text-strong); }
+.hj-asset.std-asset .std-fill .std-wx { display: flex; align-items: center; justify-content: center; gap: 16px; flex: 0 0 auto; padding: 8px 0; color: var(--text-weak); }
+.hj-asset.std-asset .std-fill .std-wx svg { width: 64px; height: 64px; flex: 0 0 auto; }
+.hj-asset.std-asset .std-fill .std-wx .tx { display: flex; flex-direction: column; gap: 2px; }
+.hj-asset.std-asset .std-fill .std-wx .tx b { font-size: 38px; line-height: 1.1; font-weight: 700; color: var(--text-strong); }
+.hj-asset.std-asset .std-fill .std-wx .tx span { font-size: 14px; white-space: nowrap; }
+.hj-asset.std-asset .std-fill .std-side .std-wx { flex: 0 0 42%; }
+.hj-asset.std-asset .std-fill .std-list.two { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; }
