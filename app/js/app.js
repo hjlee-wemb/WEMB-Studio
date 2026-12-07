@@ -245,7 +245,7 @@ window.WEMB2 = window.WEMB2 || {};
       box.querySelector('.gs-pinfo').textContent = (i + 1) + ' / ' + P.pages.length + ' · ' + P.pages[i].name;
       /* 블록 모듈을 다 실은 뒤 그리고, 한 프레임 뒤(배치가 끝난 뒤) 실시간 층을 켠다 */
       const page = P.pages[i];
-      const stocks = page.items.filter((it) => it.t === 'stock').map((it) => WEMB2.stock.get(it.ref)).filter(Boolean);
+      const stocks = page.items.flatMap(WEMB2.render.assets);
       WEMB2.stock.ready(stocks).then(() => {
         if (!on || my !== goSeq) return;
         st.innerHTML = '';

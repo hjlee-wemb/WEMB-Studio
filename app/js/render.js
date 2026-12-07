@@ -13,6 +13,7 @@ window.WEMB2 = window.WEMB2 || {};
 WEMB2.render = (function () {
   const S = () => WEMB2.stock;
   const esc = (s) => WEMB2.stock.esc(s);
+  const assets = (it) => [it.t === 'stock' ? S().get(it.ref) : null, ...WEMB2.molecules.content.assets(it)].filter(Boolean);
   const sel = (nid) => '[data-node-id="' + (window.CSS && CSS.escape ? CSS.escape(nid) : nid) + '"]';
   const SHADOW = {
     sm: '0 2px 8px rgba(0,0,0,.25)', md: '0 8px 24px rgba(0,0,0,.35)', lg: '0 18px 50px rgba(0,0,0,.45)',
@@ -24,8 +25,8 @@ WEMB2.render = (function () {
   function contentKey(it, theme) {
     const e = it.edits || {};
     if (it.t === 'stock') return [it.ref, theme, JSON.stringify(e.text || {}), JSON.stringify(e.hide || []), JSON.stringify(e.dup || []), JSON.stringify(e.icon || {}), WEMB2.brand ? WEMB2.brand.key : '', it.fill ? JSON.stringify(it.fill) + (!/^(hdr|dthdr|tools|dtev)$/.test(it.fill.k) ? Math.round(it.w) + 'x' + Math.round(it.h) + '/' + it.nw : '') : ''].join('|');
-    if (it.t === 'chart') { const g = (WEMB2.editor && WEMB2.editor.P && WEMB2.editor.P.globals) || {}; return ['c', JSON.stringify(it.chart || {}), theme, Math.round(it.w), Math.round(it.h), g.primary || '', g.secondary || ''].join('|'); }
-    if (it.t === 'comp') { const g = (WEMB2.editor && WEMB2.editor.P && WEMB2.editor.P.globals) || {}; return ['k', it.kind, JSON.stringify(it.data || {}), theme, Math.round(it.w), Math.round(it.h), g.primary || '', g.secondary || '', WEMB2.brand ? WEMB2.brand.key : '', JSON.stringify(e.text || {}), JSON.stringify(e.hide || []), JSON.stringify(e.icon || {}), it.skin || '', JSON.stringify(g.skin || ''), WEMB2.comps && WEMB2.comps.palette ? WEMB2.comps.palette().join() : ''].join('|'); }
+    if (it.t === 'chart') return ['c', JSON.stringify(it.chart || {}), theme, Math.round(it.w), Math.round(it.h), WEMB2.tint.accents(WEMB2.editor?.P, it.paletteLib).join()].join('|');
+    if (it.t === 'comp') { const g = WEMB2.editor?.P?.globals || {}; return ['k', it.kind, JSON.stringify(it.data || {}), theme, Math.round(it.w), Math.round(it.h), WEMB2.brand ? WEMB2.brand.key : '', JSON.stringify(e.text || {}), JSON.stringify(e.hide || []), JSON.stringify(e.icon || {}), it.skin || '', JSON.stringify(g.skin || ''), WEMB2.comps.palette(it).join()].join('|'); }
     if (it.t === 'text') return ['t', it.text, JSON.stringify(it.style || {})].join('|');
     if (it.t === 'rect') return ['r', JSON.stringify(it.style || {}), it.kit || '', it.kit ? theme : ''].join('|');
     if (it.t === 'image') return ['i', (it.src || '').length, (it.src || '').slice(-40)].join('|');
@@ -132,7 +133,7 @@ WEMB2.render = (function () {
     if (it.t === 'rect' && it.kit) return '<div class="v2-rect kit-bg kit-' + esc(it.kit) + '" data-kit="' + esc(it.kit) + '" data-theme="' + theme + '"></div>';
     if (it.t === 'rect') return '<div class="v2-rect" style="' + rectStyle(it.style) + '"></div>';
     if (it.t === 'image') return '<img class="v2-img" src="' + esc(it.src || '') + '" alt="" draggable="false">';
-    if (it.t === 'chart') return WEMB2.charts ? WEMB2.charts.svg(it.chart || {}, Math.round(it.w), Math.round(it.h), theme) : '';
+    if (it.t === 'chart') return WEMB2.charts ? WEMB2.charts.svg(it.chart || {}, Math.round(it.w), Math.round(it.h), theme, WEMB2.tint.accents(WEMB2.editor?.P, it.paletteLib)) : '';
     return '';
   }
   /* 요소 복제(줄 · 항목 추가) — edits.dup = [{ nid, n }]. 사본의 노드 id 는 '원래 id~k' 라 글자 · 숨김 · 스타일 고침이 사본마다 따로 붙는다 */
@@ -233,13 +234,18 @@ WEMB2.render = (function () {
       if (P.mode === 'cover') el.style.overflow = 'hidden';
       const rootW = P.root ? P.root[0] : 0, rootH = P.root ? P.root[1] : 0;
       const th = it.theme || theme;   /* 항목 테마(기본이 라이트인 템플릿) — 없으면 프로젝트 테마 */
-      const key = contentKey(it, th);
+      const palette = WEMB2.tint?.blockPalette(it);
+      const g = WEMB2.tint.current();
+      const tintKey = it.molecules ? [g.primary, g.secondary, g.success, g.warning, g.error, g.neutral, g.vivid] : null;
+      const key = contentKey(it, th) + (palette ? '|' + palette.id + '|' + palette.key : '') +
+        JSON.stringify([it.panelStyle, it.panelStyles, it.molecules, tintKey]);
       if (el.__key !== key) {
-        const html = innerHtml(it, th);
+        const sources = assets(it);
+        const html = sources.every(S().isReady) ? innerHtml(it, th) : null;
         if (html == null) {
           inner.innerHTML = '<div class="v2-loading">불러오는 중…</div>';
           el.__key = null;
-          S().ready(S().get(it.ref)).then(() => {
+          S().ready(sources).then(() => {
             if (!host.isConnected && !o.offscreen) return;
             if (map.get(it.id) === el && el.__key == null) { sync(host, page, theme, opts); if (o.onLoaded) o.onLoaded(it); }
           });
@@ -252,8 +258,11 @@ WEMB2.render = (function () {
           if (it.t === 'stock' && WEMB2.brand) WEMB2.brand.apply(inner);
           /* 표준 블록에 고객 말 채우기(app/js/stdtpl.js) — 사람이 고친 글자 · 복제 · 숨김은 이 뒤에 */
           if (it.fill && WEMB2.std) WEMB2.std.fill(inner, it);
+          WEMB2.tint?.paintBlock(el, inner, palette);
           if (it.t === 'stock') applyDup(inner, it);
+          WEMB2.panelSkin.paint(inner, it);
           if (it.t === 'stock' || it.t === 'comp') applyEdits(inner, it);
+          WEMB2.molecules.content.paint(inner, it, th);
           el.__key = key;
           el.__skey = styleKey(it);
           painted = true;
@@ -292,5 +301,5 @@ WEMB2.render = (function () {
     sync(box, page, theme, { offscreen: true });
     return box;
   }
-  return { reflowable, fixSvg, sync, pageBox, iconIn, applyEdits, applyStyles, baseTranslate, combine, natural, sel, SHADOW };
+  return { reflowable, fixSvg, sync, pageBox, assets, iconIn, applyEdits, applyStyles, baseTranslate, combine, natural, sel, SHADOW };
 })();

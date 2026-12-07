@@ -13,7 +13,11 @@ WEMB2.code = (function () {
   /* 이 화면이 쓰는 템플릿 시트(글로벌 색을 입힌 지금 값) */
   function usedCss(page) {
     const pxs = new Set();
-    page.items.forEach((it) => { const s = it.t === 'stock' && WEMB2.stock.get(it.ref); if (s && s.px) pxs.add(s.px); });
+    page.items.flatMap(WEMB2.render.assets).forEach((s) => {
+      if (!s.px) return;
+      pxs.add(s.px);
+      (WEMB2.stock.SCREENS[s.px]?.deps || []).forEach((px) => pxs.add(px));
+    });
     const out = [];
     pxs.forEach((px) => {
       const S = WEMB2.stock.SCREENS[px] || {};
@@ -21,6 +25,9 @@ WEMB2.code = (function () {
     });
     const v1 = [...document.styleSheets].find((s) => s.href && /app\/css\/assets\.css/.test(s.href));
     try { if (v1) out.unshift('/* 블록 공통 */\n' + [...v1.cssRules].map((r) => r.cssText).join('\n')); } catch (e) {}
+    const comps = [...document.styleSheets].find((s) => s.href && /app\/css\/comps\.css/.test(s.href));
+    try { if (comps) out.push([...comps.cssRules].filter((r) => r.selectorText?.startsWith('.v2c')).map((r) => r.cssText).join('\n')); } catch (e) {}
+    out.push(...WEMB2.tint.blockSheets(page.items.concat(page.items.flatMap(WEMB2.molecules.content.paletteItems))));
     const ty = document.getElementById('wembs-type');
     if (ty && ty.textContent) out.push(ty.textContent);
     out.unshift('.v2-page{position:relative;overflow:hidden}.v2-item{position:absolute}.v2-item.is-hide{display:none}.v2-inner{position:absolute;left:0;top:0;transform-origin:0 0}.v2-inner>.v2-screen{position:absolute;inset:0}.v2-text{width:100%;height:100%;white-space:pre-wrap}.v2-rect{width:100%;height:100%}.v2-img,.v2-icon{width:100%;height:100%;object-fit:contain;display:block}');
@@ -32,9 +39,10 @@ WEMB2.code = (function () {
     return box.outerHTML;
   }
   function standalone(E) {
+    const html = pageHtml(E);
     return '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>' + esc(E.P.name + ' — ' + E.page.name) + '</title>\n' +
       '<base href="' + location.origin + location.pathname.replace(/[^/]*$/, '') + '">\n' +
-      '<link rel="stylesheet" href="src/vendor/pretendard/pretendard.css">\n<style>body{margin:0;background:#000}\n' + usedCss(E.page) + '</style></head>\n<body>\n' + pageHtml(E) + '\n</body></html>\n';
+      '<link rel="stylesheet" href="src/vendor/pretendard/pretendard.css">\n<style>body{margin:0;background:#000}\n' + usedCss(E.page) + '</style></head>\n<body>\n' + html + '\n</body></html>\n';
   }
   function show(E) {
     const d = document.createElement('div');
@@ -86,7 +94,7 @@ WEMB2.code = (function () {
     box.style.background = E.page.bg || E.P.globals.canvasBg || '';
     host.appendChild(box);
     document.body.appendChild(host);
-    WEMB2.stock.ready(E.page.items.filter((i) => i.t === 'stock').map((i) => WEMB2.stock.get(i.ref)).filter(Boolean)).then(() => {
+    WEMB2.stock.ready(E.page.items.flatMap(WEMB2.render.assets)).then(() => {
       WEMB2.render.sync(box, E.page, E.P.theme, { offscreen: true });
       setTimeout(() => html2canvas(box, { backgroundColor: null, scale: 1, width: E.W, height: E.H, logging: false }).then((cv) => {
         const a = document.createElement('a');

@@ -6,9 +6,8 @@
 WEMB2.charts = (function () {
   const TYPES = [['bar', '세로 막대'], ['hbar', '가로 막대'], ['line', '꺾은선'], ['area', '영역'], ['donut', '도넛']];
   const esc = (s) => String(s == null ? '' : s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
-  function palette() {
-    let p = '#6780e4', s = '#9971db';
-    try { const b = WEMB2.tint.baseColors(WEMB2.editor.P); const g = (WEMB2.editor.P && WEMB2.editor.P.globals) || {}; p = g.primary || b.primary || p; s = g.secondary || b.secondary || s; } catch (e) {}
+  function palette(accents) {
+    const [p, s] = accents || WEMB2.tint.accents(WEMB2.editor?.P);
     return [p, s, '#22c55e', '#f59e0b', '#06b6d4', '#ef4444'];
   }
   /* 새 차트 — 종류에 맞는 보기 값 */
@@ -22,10 +21,10 @@ WEMB2.charts = (function () {
   const nice = (v) => { if (v <= 0) return 10; const e = Math.pow(10, Math.floor(Math.log10(v))); const m = v / e; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * e; };
   const fmt = (v) => (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(Math.round(v * 10) / 10));
   /* SVG — w × h(블록 크기), 글자 · 선 색은 테마에 맞춘다 */
-  function svg(c, w, h, theme) {
+  function svg(c, w, h, theme, accents) {
     const light = theme === 'light';
     const ink = light ? '#4b5563' : '#a3abbd', grid = light ? 'rgba(17,24,39,.10)' : 'rgba(255,255,255,.08)', strong = light ? '#111827' : '#eef1f7';
-    const col = palette();
+    const col = palette(accents);
     const fs = Math.max(11, Math.min(16, Math.round(Math.min(w, h) / 22)));
     const cOf = (x, i) => (x && x.color === 'muted' ? (light ? '#9aa4b5' : '#67728a') : (x && x.color) || col[i % col.length]);   /* 계열마다 색(비교 계열은 흐리게) */
     const titleH = c.title ? fs + 14 : 6;

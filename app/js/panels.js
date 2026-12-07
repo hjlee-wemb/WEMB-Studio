@@ -7,6 +7,7 @@ WEMB2.panels = (function () {
   const ST = () => WEMB2.stock;
   let E = null, root = null, left = null, right = null;
   let leftPanel = 'blocks', rightTab = 'styles';
+  let textEdit = null;
   const open = { Chart: true, Component: true, Layout: true, Size: true, Space: true, Position: true, Typography: true, Background: false, Borders: false, Effects: false };   /* Chart = 차트 블록의 종류 · 라벨 · 값(맨 위) */
   const gOpen = { Blocks: true, Colors: true, Brand: true, Theme: true, Typography: true, Presets: true };
   const tog = new Map();          /* 레이어 트리 — 펼침 상태(renderTree 참고) */
@@ -16,6 +17,7 @@ WEMB2.panels = (function () {
 
   function mount(editor, r) {
     E = editor; root = r;
+    textEdit = null;
     resetReplace();
     left = $('#gsLeftBody', root); right = $('#gsRight', root);
     $('#gsRail', root).addEventListener('click', (e) => {
@@ -44,7 +46,7 @@ WEMB2.panels = (function () {
         resetReplace(); E.markInner(); E.drawSel();
       } else if (!E.byId(E.rep)) E.endReplace();
     }
-    if (E.repDirty) { E.repDirty = false; if (E.rep && (leftPanel !== 'blocks' || $('#gsLeft', root).hidden)) setLeft('blocks'); else if (leftPanel === 'blocks' && !$('#gsLeft', root).hidden) fillBlocks(true); }
+    if (E.repDirty) { E.repDirty = false; if ((E.rep || E.repScope) && (leftPanel !== 'blocks' || $('#gsLeft', root).hidden)) setLeft('blocks'); else if (leftPanel === 'blocks' && !$('#gsLeft', root).hidden) fillBlocks(true); }
     const n = E.P.pages.reduce((k, g) => k + g.pins.filter((p) => !p.done).length, 0);
     $('#gsFbBadge', root).textContent = n || '';
     if (why === 'saved') return;
@@ -52,14 +54,16 @@ WEMB2.panels = (function () {
     /* 블록 › 기본 › 내 그림은 그림을 올리면 다시 그린다 */
     if (leftPanel === 'blocks' && why === 'commit' && E.P && (E.P.assets || []).length !== lastAssetN) { lastAssetN = (E.P.assets || []).length; if (!$('#gsLeft', root).hidden) fillBlocks(true); }
     if (leftPanel === 'blocks' && E.P && /commit|page|open|draw|thumb/.test(why) && !busy(left)) { const sig = JSON.stringify((E.page && E.page.layout) || null) + E.pi; if (sig !== lastFrameSig) { lastFrameSig = sig; if (!$('#gsLeft', root).hidden && !stock.view && !stock.q.trim()) fillBlocks(true); } }
+    if (why !== 'geom' && leftPanel === 'blocks' && !$('#gsLeft', root).hidden && E.repScope?.kind === 'panel' &&
+        panelDesignKey !== WEMB2.panelSkin.designContext(E).key) fillBlocks(true);
     if (why === 'thumb' && leftPanel === 'layers') thumbs();
-    if (!busy(right) || why === 'select') renderRight();
+    if (!busy(right) || why === 'select' || (textEdit && !textEdit.matches(target()))) renderRight();
     else if (why === 'geom') syncGeom();
   }
 
   /* ── 왼쪽 ── */
   const TITLES = { ai: 'AI 어시스턴트', blocks: '블록', layers: '페이지 & 레이어', styles: '글로벌 스타일', scenario: '시나리오', feedback: '피드백' };
-  let lastAssetN = -1, lastFrameSig = '';
+  let lastAssetN = -1, lastFrameSig = '', panelDesignKey = '';
   function setLeft(p) {
     const box = $('#gsLeft', root);
     box.hidden = !p;
@@ -119,9 +123,9 @@ WEMB2.panels = (function () {
     { key: 'comp', name: '기본 부품', comp: true },
     { key: 'basic', name: '기본', basic: true },
     { key: 'tpl', name: '전체 라이브러리 — 화면 · 패널 · 차트', cats: ['screen', 'panel', 'chart', 'event', 'symbol', 'icon'] },
-    { key: 'data', name: '작은 블록 — 데이터 표시', roles: ['metric', 'label-value', 'data-row', 'status-item', 'status-count', 'resource-gauge', 'legend-item', 'timestamp', 'progress-stage'] },
-    { key: 'nav', name: '작은 블록 — 제목 · 메뉴 · 조작', roles: ['section-heading', 'navigation-item', 'action', 'search-field', 'toggle', 'brand-label'] },
-    { key: 'topo', name: '작은 블록 — 구성도 · 설비', roles: ['topology-node', 'topology-symbol', 'topology-label', 'process-node', 'dock-status'] },
+    { key: 'data', name: '분자 — 데이터 표시', roles: ['metric', 'label-value', 'data-row', 'status-item', 'status-count', 'resource-gauge', 'legend-item', 'timestamp', 'progress-stage'] },
+    { key: 'nav', name: '분자 — 제목 · 메뉴 · 조작', roles: ['section-heading', 'navigation-item', 'action', 'search-field', 'toggle', 'brand-label'] },
+    { key: 'topo', name: '분자 — 구성도 · 설비', roles: ['topology-node', 'topology-symbol', 'topology-label', 'process-node', 'dock-status'] },
   ];
   const BASIC = [
     { id: 'basic:text', name: '텍스트', ic: 'text', art: '<b style="font-size:26px">T</b>' },
@@ -154,14 +158,16 @@ WEMB2.panels = (function () {
   }
   function renderBlocks() {
     left.innerHTML = `<div class="gs-bk">
-      <div class="gs-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input type="search" id="gsQ" placeholder="찾기 — 예: 알람, 가동률, 전력 추이, 설비 목록" value="${esc(stock.q)}"></div>
+      <div class="gs-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input type="search" id="gsQ" value="${esc(stock.q)}"></div>
       <div class="gs-bkbody" id="gsBkBody"></div></div>`;
     let t = 0;
     $('#gsQ', left).addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { stock.q = e.target.value; stock.shown = 60; fillBlocks(); }, 160); });
     const body = $('#gsBkBody', left);
     body.addEventListener('dragstart', (e) => {
-      const a = e.target.closest('[data-aid]'); if (a) { e.dataTransfer.setData('text/v2', 'asset:' + a.dataset.aid); e.dataTransfer.effectAllowed = 'copy'; return; }
-      const c = e.target.closest('[data-sid]'); if (c) { e.dataTransfer.setData('text/v2', c.dataset.sid); e.dataTransfer.effectAllowed = 'copy'; }
+      const card = e.target.closest('[draggable="true"]');
+      if (!card) return;
+      const { aid, sid } = card.dataset;
+      if (aid || sid) E.startBlockDrag(e, aid ? 'asset:' + aid : sid);
     });
     body.addEventListener('change', (e) => {
       const lf = e.target.dataset && e.target.dataset.lf;
@@ -179,6 +185,7 @@ WEMB2.panels = (function () {
       const rt = e.target.closest('[data-rtab]');
       if (rt) { resetReplace(rt.dataset.rtab); fillBlocks(); return; }
       if (e.target.closest('[data-repmore]')) { rep.shown += 60; fillBlocks(true); return; }
+      if (E.repScope) { const rc = e.target.closest('[data-sid]'); if (rc) { E.applyReplaceScope(rc.dataset.sid); return; } }
       if (E.rep) { const rc = e.target.closest('[data-sid]'); if (rc && !rc.dataset.sid.startsWith('frame:')) { E.replaceWith(rc.dataset.sid); return; } }
       const g = e.target.closest('[data-bkg]');
       if (g) { bkClosed[g.dataset.bkg] = !bkClosed[g.dataset.bkg]; fillBlocks(); return; }
@@ -274,8 +281,46 @@ WEMB2.panels = (function () {
   };
   const GROUP_COMPS = { header: ['header'], nav: ['nav'], scene: ['scene'], col: COL_KINDS };
   const tabsOf = (kind) => GROUP_TABS[groupOf(kind)].concat([['comp', '기본 부품']]);
-  const cardHtml = (it, on, kk) => `<div class="gs-card c-${it.cat || 'basic'}${on ? ' on' : ''}" data-sid="${esc(it.id)}" title="${esc(it.name)}${it.sample ? ' — ' + esc(it.sample) : ''}${it.lib ? ' · ' + esc(ST().LIB_NAMES[it.lib]) : ''}${kk ? ' · 이 칸에 넣으면 글자 ' + Math.round(kk * 100) + '%' : ''}">
-      <div class="gs-cthumb">${kk ? `<span class="gs-cwarn">글자 ${Math.round(kk * 100)}%</span>` : ''}</div><div class="gs-cname">${esc(it.name)}</div>${it.lib ? `<div class="gs-clib">${esc(ST().LIB_NAMES[it.lib])}</div>` : ''}</div>`;
+  const cardHtml = (it, on, kk) => {
+    const origin = it.origin || (it.lib && ST().LIB_NAMES[it.lib]);
+    return `<div class="gs-card c-${it.cat || 'basic'}${on ? ' on' : ''}" data-sid="${esc(it.id)}" title="${esc(it.name)}${it.sample ? ' — ' + esc(it.sample) : ''}${origin ? ' · ' + esc(origin) : ''}${kk ? ' · 이 칸에 넣으면 글자 ' + Math.round(kk * 100) + '%' : ''}">
+      <div class="gs-cthumb">${kk ? `<span class="gs-cwarn">글자 ${Math.round(kk * 100)}%</span>` : ''}</div><div class="gs-cname">${esc(it.name)}</div>${origin ? `<div class="gs-clib">${esc(origin)}</div>` : ''}</div>`;
+  };
+  function fillScope(body, keep) {
+    const scope = E.repScope, panel = scope.kind === 'panel';
+    if (panel) panelDesignKey = WEMB2.panelSkin.designContext(E).key;
+    const all = panel ? WEMB2.panelSkin.designs(E, rep.lib) : WEMB2.molecules.content.candidates(scope.role);
+    const q = stock.q.trim(), found = q ? new Set(ST().search(q, {}).map((it) => it.id)) : null;
+    const terms = q.toLowerCase().split(/\s+/);
+    const matched = !found ? all : panel ? all.filter((it) => {
+      const names = [it.name, it.designName].join(' ').toLowerCase();
+      return terms.every((term) => names.includes(term)) || it.sources.some((source) => found.has(source.id));
+    }) : all.filter((it) => found.has(it.id) || (it.chartType && it.name.includes(q)));
+    const inLib = (it, key) => panel ? it.libs.includes(key) : it.lib === key;
+    const libs = ST().libs().filter((l) => (panel ? all : matched).some((it) => inLib(it, l.key)));
+    const list = rep.lib ? matched.filter((it) => inLib(it, rep.lib)) : matched;
+    const prev = $('#gsGrid', body)?.scrollTop || 0;
+    const shown = list.slice(0, rep.shown), count = E.scopeTargets().length;
+    const name = panel ? '패널 디자인' : (ST().ROLE_NAMES[scope.role] || KIND_NAME[scope.role] || '콘텐츠') + ' 분자';
+    body.innerHTML = `<div class="gs-rephead" data-replace-scope="${scope.kind}"><b>${esc(name)} <em>${panel ? list.length + '종' : count + '개'}</em></b><button class="gs-btn sm" data-repx title="교체 끝내기 (Esc)">끝내기</button></div>
+      <p class="gs-bknote">${panel ? `후보를 고르면 이 화면의 패널 ${count}개에 같은 디자인을 적용해요.` : '후보를 고르면 이 화면의 같은 종류 콘텐츠에 적용해요.'}</p>
+      ${libs.length ? `<select class="gs-select" id="gsRepLib" aria-label="템플릿으로 거르기"><option value="">모든 템플릿</option>${libs.map((l) => `<option value="${l.key}"${rep.lib === l.key ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select>` : ''}
+      <div class="gs-grid" id="gsGrid">${shown.map((it) => cardHtml(it, panel ? it.sources.some((source) => source.id === scope.applied) : scope.applied === it.id, 0)).join('')}
+      ${list.length > shown.length ? `<button class="gs-more" data-repmore>더 보기 (${list.length - shown.length}개 남음)</button>` : ''}
+      ${!list.length ? '<p class="gs-empty">조건에 맞는 후보가 없어요.</p>' : ''}</div>`;
+    const grid = $('#gsGrid', body);
+    grid.scrollTop = keep ? prev : 0;
+    grid.querySelectorAll('[data-sid]').forEach((card, i) => {
+      const c = shown[i];
+      if (panel) card.dataset.panelDesign = c.sources[0].id;
+      card.tabIndex = 0;
+      card.setAttribute('role', 'button');
+      card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); card.click(); } });
+      if (!c.chartType) { io.observe(card); return; }
+      const chart = { type: c.chartType, labels: ['1', '2', '3', '4'], series: [{ values: [24, 48, 37, 66] }], legend: false };
+      card.querySelector('.gs-cthumb').innerHTML = '<div class="gs-cart">' + WEMB2.charts.svg(chart, 98, 62, E.P.theme) + '</div>';
+    });
+  }
   function fillReplace(keep) {
     const body = $('#gsBkBody', left);
     if (!body) return;
@@ -362,7 +407,7 @@ WEMB2.panels = (function () {
       else tiles = g.roles.concat(g.key === 'data' ? extra : []).filter((r) => roleN[r]).map((r) => tileHtml(`data-view="role:${r}"`, r, S.ROLE_NAMES[r] || r, roleN[r])).join('');
       if (!tiles) return '';
       const as = g.basic && E.P ? E.P.assets || [] : [];
-      const mine = as.length && !bkClosed[g.key] ? `<div class="gs-myimg"><h6>내 그림 <small>${as.length}</small> — 누르거나 끌어 놓기</h6><div class="gs-agrid">${as.map((a) => `<div class="gs-acard" draggable="true" data-aid="${a.id}" title="${esc(a.name || '')}"><img src="${esc(a.src)}" alt=""><button data-adel="${a.id}" title="지우기">✕</button></div>`).join('')}</div></div>` : '';
+      const mine = as.length && !bkClosed[g.key] ? `<div class="gs-myimg"><h6>내 그림 <small>${as.length}</small> — 누르거나 끌어 놓기</h6><div class="gs-agrid">${as.map((a) => `<div class="gs-acard" draggable="true" data-aid="${a.id}" title="${esc(a.name || '')}"><img src="${esc(a.src)}" alt="" draggable="false"><button data-adel="${a.id}" title="지우기">✕</button></div>`).join('')}</div></div>` : '';
       return `<section class="gs-bkg${bkClosed[g.key] ? ' closed' : ''}"><button class="gs-bkgh" data-bkg="${g.key}">${g.name}<span class="gs-car${bkClosed[g.key] ? '' : ' on'}">⌃</span></button>
         <div class="gs-tiles${g.frame ? ' fr' : ''}${g.feat ? ' feat' : ''}"${bkClosed[g.key] ? ' hidden' : ''}>${tiles}</div>${mine}${g.frame && !bkClosed[g.key] ? frameSet() : ''}</section>`;
     }).join('');
@@ -370,6 +415,8 @@ WEMB2.panels = (function () {
   function fillBlocks(keep) {
     const body = $('#gsBkBody', left);
     if (!body) return;
+    $('#gsQ', left).placeholder = E.repScope?.kind === 'panel' ? '패널 디자인 검색 (남색, 둥근, 유리)' : '찾기 — 예: 알람, 가동률, 전력 추이, 설비 목록';
+    if (E.repScope) return fillScope(body, keep);
     if (E.rep) return fillReplace(keep);
     const q = stock.q.trim();
     const V = !q && stock.view ? bkView(stock.view) : null;
@@ -404,6 +451,19 @@ WEMB2.panels = (function () {
     c.__drawn = true;
     const th = c.querySelector('.gs-cthumb');
     const paint = () => {
+      if (!c.isConnected) return;
+      if (c.hasAttribute('data-panel-design')) {
+        if (E.repScope?.kind !== 'panel') return;
+        const sample = WEMB2.panelSkin.preview(it, E);
+        th.replaceChildren(sample);
+        const label = sample.dataset.designName;
+        if (label) {
+          c.querySelector('.gs-cname').textContent = label;
+          const origin = c.querySelector('.gs-clib')?.textContent;
+          c.title = origin ? label + ' · ' + origin : label;
+        }
+        return;
+      }
       const pt = E.P ? E.P.theme : 'dark';
       const theme = it.defTheme === 'light' ? 'light' : pt;   /* 놓으면 올라올 테마로(기본이 라이트인 템플릿은 라이트) */
       const html = ST().render(it, theme);
@@ -539,7 +599,7 @@ WEMB2.panels = (function () {
         if (!ks.length || [...n.childNodes].some((t) => t.nodeType === 3 && t.textContent.trim())) return false;
         return ks.every((c) => hidden.has(c.getAttribute('data-node-id')) || gone(c));
       };
-      const changed = new Set(Object.keys((it.edits && it.edits.style) || {}).concat(Object.keys((it.edits && it.edits.move) || {}), Object.keys((it.edits && it.edits.text) || {})));
+      const changed = new Set(Object.keys((it.edits && it.edits.style) || {}).concat(Object.keys((it.edits && it.edits.move) || {}), Object.keys((it.edits && it.edits.text) || {}), Object.keys(it.molecules || {}), Object.keys(it.panelStyles || {})));
       const walk = (el, d) => {
         kids(el).forEach((n) => {
           if (rows.length > 2500) return;
@@ -581,7 +641,7 @@ WEMB2.panels = (function () {
       if (e.target.closest('[data-lock]')) { it.lock = !it.lock; E.draw(); E.commit(); return; }
       if (nid) { const n = E.els.board.querySelector('.v2-item[data-id="' + it.id + '"] ' + WEMB2.render.sel(nid)); E.selectNodeOrItem(it, n); }
       else if (e.shiftKey) { E.sel = [...new Set(E.sel.concat(it.id))]; E.drawSel(); E.notify('select'); }
-      else E.select([it.id]);
+      else E.selectNodeOrItem(it, null);
     };
     /* 레이어 위에 올리면 캔버스에 그 요소를 비춘다 */
     tree.onmouseover = (e) => {
@@ -960,13 +1020,64 @@ WEMB2.panels = (function () {
   }
   function renderRight() {
     if (!root) return;
-    const t = target();
+    let t = target();
+    if (textEdit) {
+      if (textEdit.matches(t)) return;
+      textEdit.finish(true);
+      t = target();
+    }
     right.innerHTML = `<div class="gs-rtabs"><button data-rt="styles" class="${rightTab === 'styles' ? 'on' : ''}"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>스타일</button><button data-rt="props" class="${rightTab === 'props' ? 'on' : ''}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg>속성</button></div>
       <div class="gs-rbody" id="gsRBody"></div>`;
     right.querySelectorAll('[data-rt]').forEach((b) => b.onclick = () => { rightTab = b.dataset.rt; renderRight(); });
     const body = $('#gsRBody', right);
-    if (rightTab === 'props') return renderProps(body, t);
-    renderStyles(body, t);
+    if (rightTab === 'props') renderProps(body, t);
+    else renderStyles(body, t);
+    bindTextField(body, t);
+  }
+  function selectedText(t) {
+    if (t.kind === 'item' && t.it.t === 'text') return t.it.text ?? '';
+    if (t.kind === 'node' && (E.isTextNode(t.el) || Object.hasOwn(t.it.edits?.text || {}, t.nid))) return t.el.textContent;
+    return null;
+  }
+  function bindTextField(body, t) {
+    const field = $('#gsNText', body);
+    if (!field) return;
+    const button = $('#gsEditText', body), group = field.closest('.gs-text-editor');
+    let saved = selectedText(t);
+    field.value = saved;
+    button.onclick = () => {
+      if (!field.disabled) { textEdit?.finish(true); return; }
+      const project = E.P, page = E.page, tab = rightTab;
+      const session = {
+        matches: (current) => tab === rightTab && page === E.page && t.it === current.it && t.nid === current.nid,
+        finish: (save) => {
+          if (textEdit !== session) return;
+          textEdit = null;
+          const value = field.value;
+          field.disabled = true;
+          button.textContent = '텍스트 고치기';
+          button.classList.remove('primary');
+          if (!save) field.value = saved;
+          else if (value !== saved && E.P === project && project.pages.includes(page) && page.items.includes(t.it)) {
+            E.setText(t.it, t.nid, value);
+            saved = value;
+          }
+        },
+      };
+      textEdit = session;
+      field.disabled = false;
+      button.textContent = '완료';
+      button.classList.add('primary');
+      field.focus();
+    };
+    group.addEventListener('focusout', (e) => { if (!field.disabled && !group.contains(e.relatedTarget)) textEdit?.finish(true); });
+    group.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || field.disabled) return;
+      e.preventDefault();
+      e.stopPropagation();
+      textEdit?.finish(false);
+      button.focus();
+    });
   }
   /* ── Selection 머리 — GrapesJS 처럼: 클래스 칩 · 요소 이름 칩 · 상위/블록/코드 단추 ── */
   const SVG = (p, vb) => '<svg viewBox="' + (vb || '0 0 24 24') + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + p + '</svg>';
@@ -1012,16 +1123,16 @@ WEMB2.panels = (function () {
       <div class="gs-selbox"><span class="gs-ic">${TI.tag}</span><span class="gs-plus">+</span>${classes.map((c) => `<span class="gs-chip">${esc(c)}<i>⋮</i></span>`).join('')}</div>
       <div class="gs-selbox"><span class="gs-typ">${TI[type] || TI.box}</span><span class="gs-chip blue" title="${esc(name)}">${esc(TYPE_NAME[type] && t.kind === 'node' ? TYPE_NAME[type] + ' · ' + name : name)}</span></div>
       <div class="gs-selbtns"><button data-sa="parent" title="상위 요소 고르기 (Esc)">${TI.target}</button><button data-sa="block" title="블록 통째로 고르기 (Alt+누르기)">${TI.frame}</button><button data-sa="code" title="이 요소 코드 보기">${TI.code}</button></div>
-      ${t.kind === 'node' ? `<div class="gs-selact"><button data-sa="text">T 글자 고치기</button><button data-sa="hide">숨기기</button><button data-sa="reset">원래대로</button></div>` : ''}</div>`;
+      ${t.kind === 'node' ? '<div class="gs-selact"><button data-sa="hide">숨기기</button><button data-sa="reset">원래대로</button></div>' : ''}
+      ${selectedText(t) !== null ? `<div class="gs-f gs-text-editor"><div class="gs-row"><label class="gs-fl" for="gsNText">텍스트</label><span class="gs-sp"></span><button type="button" class="gs-btn sm" id="gsEditText" aria-controls="gsNText">텍스트 고치기</button></div><textarea id="gsNText" rows="3" disabled></textarea></div>` : ''}</div>`;
   }
   function bindSelAct(body) {
     body.querySelectorAll('[data-sa]').forEach((b) => b.onclick = () => {
       const a = b.dataset.sa;
       const it = E.byId(E.inner);
       if (a === 'parent') E.selectParent();
-      if (a === 'block') { if (E.inner) E.exitInner(); }
+      if (a === 'block') E.selectPanel();
       if (a === 'code') showNodeCode();
-      if (a === 'text') E.editTextInline();
       if (a === 'hide' && it) { E.hideNode(it, E.nid, true); E.nid = null; E.exitInner(); }
       if (a === 'reset' && it) resetNode(it, E.nid);
     });
@@ -1195,12 +1306,32 @@ WEMB2.panels = (function () {
       add('Component', 'kfh', horiz ? '칸 안 너비 비율' : '칸 안 높이 비율', 'num', +it.fh || 1, (v) => { if (!(+v > 0)) return; it.fh = +v; delete it.mh; E.draw(); E.commit(); }, { step: 0.1, resettable: false, info: '같은 칸 부품들끼리 나눠 갖는 비율 — 손잡이로 끌어도 바뀌어요' });
     }
   }
+  function chartFields(c, setC, add) {
+    const CH = WEMB2.charts, field = { wide: true, resettable: false };
+    add('Chart', 'ctype', 'Type', 'select', c.type || 'bar', (v) => setC({ type: v }), { ...field, opts: CH.TYPES });
+    add('Chart', 'ctitle', 'Title', 'text', c.title || '', (v) => setC({ title: v }), field);
+    add('Chart', 'clabels', 'Labels (쉼표)', 'text', (c.labels || []).join(', '), (v) => setC({ labels: CH.parseList(v) }), field);
+    const ss = c.series || [];
+    const seriesAt = (i, patch) => setC({ series: ss.map((s, j) => j === i ? { ...s, ...patch } : s) });
+    ss.forEach((s, i) => {
+      add('Chart', 'csn' + i, '계열 ' + (i + 1) + ' 이름', 'text', s.name || '', (v) => seriesAt(i, { name: v }), field);
+      add('Chart', 'csv' + i, '계열 ' + (i + 1) + ' 값 (쉼표)', 'text', (s.values || []).join(', '), (v) => seriesAt(i, { values: CH.parseNums(v) }), field);
+    });
+    add('Chart', 'cscount', '계열 수', 'select', String(Math.max(1, ss.length)), (v) => {
+      const n = +v, a = ss.slice();
+      while (a.length < n) a.push({ name: '계열 ' + (a.length + 1), values: (c.labels || []).map(() => Math.round(30 + Math.random() * 60)) });
+      setC({ series: a.slice(0, n) });
+    }, { opts: [['1', '1개'], ['2', '2개'], ['3', '3개']], resettable: false });
+    add('Chart', 'clegend', 'Legend', 'select', c.legend === false ? 'off' : 'on', (v) => setC({ legend: v === 'on' }), { opts: [['on', '보이기'], ['off', '숨기기']], resettable: false });
+  }
   /* 편집 대상별 필드 */
   function fields(t) {
     const F = [];
     const add = (sec, key, label, type, value, set, extra) => F.push(Object.assign({ sec, key, label, type, value, set }, extra || {}));
     if (t.kind === 'node') {
       const it = t.it, el = t.el, nid = t.nid;
+      const molecules = WEMB2.molecules.content, chart = molecules.chartData(it, nid);
+      if (chart) chartFields(chart, (patch) => { molecules.setChart(it, nid, patch); E.draw(); E.commit(); }, add);
       const ov = (E.bucketRead(it).style || {})[nid] || {};   /* 지금 기기에서 바꾼 값 — 기본 · 와이드 따로 */
       const cs = getComputedStyle(el);
       const comp = (p) => cs.getPropertyValue(p).trim();
@@ -1277,7 +1408,7 @@ WEMB2.panels = (function () {
       css('filter', 'text', 'Filter', 'Effects', { wide: true, ph: comp('filter') === 'none' ? 'blur(2px) brightness(1.2)' : comp('filter') });
       css('mix-blend-mode', 'select', 'Blend', 'Effects', { opts: [['normal', 'Normal'], ['multiply', 'Multiply'], ['screen', 'Screen'], ['overlay', 'Overlay'], ['lighten', 'Lighten'], ['darken', 'Darken']] });
       css('cursor', 'select', 'Cursor', 'Effects', { opts: [['auto', 'Auto'], ['pointer', 'Pointer'], ['default', 'Default'], ['move', 'Move'], ['text', 'Text']], hidden: true });
-      if (it.t === 'comp') compFields(it, add);
+      if (it.t === 'comp' && !chart) compFields(it, add);
       return F;
     }
     const it = t.it, fx = it.fx || {};
@@ -1294,7 +1425,6 @@ WEMB2.panels = (function () {
     if (it.t === 'text') {
       const s = it.style || {};
       const setS = (k) => (v, live) => { it.style = Object.assign({}, it.style, { [k]: v }); E.draw(); if (!live) E.commit(); };
-      add('Typography', 'tx', 'Text', 'text', it.text, (v) => { it.text = v; E.draw(); E.commit(); }, { wide: true, resettable: false });
       add('Typography', 'font', 'Font', 'select', s.font || '', setS('font'), { opts: NFONTS, wide: true, resettable: false });
       add('Typography', 'size', 'Font Size', 'num', s.size || 32, setS('size'), { unit: 'px', resettable: false });
       add('Typography', 'weight', 'Weight', 'select', s.weight || 600, setS('weight'), { opts: [[400, 'Regular'], [500, 'Medium'], [600, 'SemiBold'], [700, 'Bold'], [800, 'ExtraBold']], resettable: false });
@@ -1304,25 +1434,7 @@ WEMB2.panels = (function () {
       add('Typography', 'align', 'Text Align', 'icons', s.align || 'left', setS('align'), { opts: TALIGN.slice(0, 3), resettable: false });
     }
     if (it.t === 'comp') compFields(it, add);
-    if (it.t === 'chart') {
-      const c = it.chart || {};
-      const setC = (patch) => { it.chart = Object.assign({}, it.chart, patch); E.draw(); E.commit(); };
-      const CH = WEMB2.charts;
-      add('Chart', 'ctype', 'Type', 'select', c.type || 'bar', (v) => setC({ type: v }), { opts: CH.TYPES, wide: true, resettable: false });
-      add('Chart', 'ctitle', 'Title', 'text', c.title || '', (v) => setC({ title: v }), { wide: true, resettable: false });
-      add('Chart', 'clabels', 'Labels (쉼표)', 'text', (c.labels || []).join(', '), (v) => setC({ labels: CH.parseList(v) }), { wide: true, resettable: false });
-      const ss = c.series || [];
-      ss.forEach((s, i) => {
-        add('Chart', 'csn' + i, '계열 ' + (i + 1) + ' 이름', 'text', s.name || '', (v) => { const a = ss.map((x) => Object.assign({}, x)); a[i].name = v; setC({ series: a }); }, { wide: true, resettable: false });
-        add('Chart', 'csv' + i, '계열 ' + (i + 1) + ' 값 (쉼표)', 'text', (s.values || []).join(', '), (v) => { const a = ss.map((x) => Object.assign({}, x)); a[i].values = CH.parseNums(v); setC({ series: a }); }, { wide: true, resettable: false });
-      });
-      add('Chart', 'cscount', '계열 수', 'select', String(Math.max(1, ss.length)), (v) => {
-        const n = +v, a = ss.map((x) => Object.assign({}, x));
-        while (a.length < n) a.push({ name: '계열 ' + (a.length + 1), values: (c.labels || []).map(() => Math.round(30 + Math.random() * 60)) });
-        setC({ series: a.slice(0, n) });
-      }, { opts: [['1', '1개'], ['2', '2개'], ['3', '3개']], resettable: false });
-      add('Chart', 'clegend', 'Legend', 'select', c.legend === false ? 'off' : 'on', (v) => setC({ legend: v === 'on' }), { opts: [['on', '보이기'], ['off', '숨기기']], resettable: false });
-    }
+    if (it.t === 'chart') chartFields(it.chart || {}, (patch) => { it.chart = { ...it.chart, ...patch }; E.draw(); E.commit(); }, add);
     if (it.t === 'rect') {
       const s = it.style || {};
       const setS = (k) => (v, live) => { it.style = Object.assign({}, it.style, { [k]: v }); E.draw(); if (!live) E.commit(); };
@@ -1367,22 +1479,19 @@ WEMB2.panels = (function () {
     }
     if (t.kind === 'node') {
       const it = t.it, el = t.el;
-      const txt = E.isTextNode(el);
       const ed = it.edits || {};
       body.innerHTML = selectionHead(t) + `<div class="gs-props pad">
-        ${txt ? `<label class="gs-f wide"><span class="gs-fl">글자</span><textarea id="gsNText" rows="3">${esc(el.textContent)}</textarea></label>` : '<p class="gs-note">글자 칸이 아니에요 — 숨기거나 ↑ 상위 요소를 고르세요.</p>'}
         <div class="gs-f wide"><span class="gs-fl">요소 이름</span><b>${esc(E.nodeName(el))}</b></div>
         <div class="gs-f wide"><span class="gs-fl">노드 id</span><code>${esc(t.nid)}</code></div>
         <div class="gs-f wide"><span class="gs-fl">이 블록에서 고친 것</span><b>글자 ${Object.keys(ed.text || {}).length} · 숨김 ${(ed.hide || []).length} · 스타일 ${Object.keys(ed.style || {}).length}</b></div>
         <button class="gs-btn wide" id="gsNReset">이 요소 원래대로</button></div>`;
       bindSelAct(body);
-      const ta = $('#gsNText', body); if (ta) ta.onchange = () => E.setText(it, t.nid, ta.value);
       $('#gsNReset', body).onclick = () => E.resetNode(it, t.nid);
       return;
     }
     const it = t.it, s = it.t === 'stock' ? ST().get(it.ref) : null;
     const ed = it.edits || {};
-    const n = Object.keys(ed.text || {}).length + (ed.hide || []).length + Object.keys(ed.style || {}).length;
+    const n = Object.keys(ed.text || {}).length + (ed.hide || []).length + Object.keys(ed.style || {}).length + Object.keys(it.molecules || {}).length + Object.keys(it.panelStyles || {}).length + (it.panelStyle ? 1 : 0);
     body.innerHTML = selectionHead(t) + `<div class="gs-props pad">
       <label class="gs-f wide"><span class="gs-fl">이름</span><input type="text" id="gsIName" value="${esc(it.name || '')}" placeholder="${esc(s ? s.name : E.itemName(it))}"></label>
       ${s ? `<div class="gs-f wide"><span class="gs-fl">출처</span><b>${esc(ST().LIB_NAMES[s.lib] || '')} · ${esc(Object.fromEntries(ST().CATS)[s.cat] || '')}</b></div>` : ''}
@@ -1396,7 +1505,7 @@ WEMB2.panels = (function () {
     $('#gsILock', body).onchange = (e) => { it.lock = e.target.checked; E.draw(); E.commit(); };
     $('#gsIHide', body).onchange = (e) => { it.hide = e.target.checked; E.draw(); E.commit(); };
     const inn = $('#gsIInner', body); if (inn) inn.onclick = () => E.enterInner(it.id, null);
-    const rs = $('#gsIReset', body); if (rs) rs.onclick = () => { it.edits = {}; E.draw(); E.commit(); };
+    const rs = $('#gsIReset', body); if (rs) rs.onclick = () => { it.edits = {}; delete it.molecules; delete it.panelStyles; delete it.panelStyle; E.draw(); E.commit(); };
     const nt = $('#gsINat', body); if (nt) nt.onclick = () => { it.w = it.nw; it.h = it.nh; E.draw(); E.commit(); };
     $('#gsIFront', body).onclick = () => E.zorder('top');
     $('#gsIBack', body).onclick = () => E.zorder('bottom');

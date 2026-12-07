@@ -35,7 +35,7 @@ WEMB2.comps = (function () {
   function html(it, theme) {
     const d = it.data || {};
     const id = (s) => ' data-node-id="' + esc(it.id) + ':' + s + '"';
-    const pal = palette();
+    const pal = palette(it);
     const sk = skinOf(theme, it.kind, it.skin === 'glass');
     const root = (cls, inner, nm) => `<div class="v2c v2c--${it.kind} ${theme === 'light' ? 'lt' : 'dk'}${it.skin === 'glass' ? ' gl' : ''}${sk.cls}" style="--c-p:${pal[0]};--c-s:${pal[1]}${sk.st}"${id('root')} data-name="${esc(nm || NAME[it.kind] || '부품')}">${inner}</div>`;
     const head = (title, extra) => (title || extra ? `<div class="v2c-h"${id('h')} data-name="Title"><b${id('ht')} data-name="Title Text">${esc(title)}</b>${extra || ''}</div>` : '');
@@ -62,7 +62,7 @@ WEMB2.comps = (function () {
       case 'chart': {
         const th = d.title ? 44 : 12;
         const ks = scaleOf(it), cw = Math.max(60, Math.round(it.w / ks - 24)), ch = Math.max(40, Math.round(it.h / ks - th - 12));
-        return root('', head(d.title) + `<div class="v2c-body"${id('chart')} data-name="Chart">${WEMB2.charts.svg(Object.assign({}, d.chart || {}, { title: '' }), cw, ch, theme)}</div>`);
+        return root('', head(d.title) + `<div class="v2c-body"${id('chart')} data-name="Chart">${WEMB2.charts.svg(Object.assign({}, d.chart || {}, { title: '' }), cw, ch, theme, pal)}</div>`);
       }
       case 'table': {
         const cols = d.cols || [];
@@ -140,11 +140,7 @@ WEMB2.comps = (function () {
     const cls = ' sk fl' + (nol ? ' nol' : '') + (panel && t.out && !glass ? ' tout' : '');
     return { st: esc(st), cls };
   }
-  function palette() {
-    let p = '#6780e4', s = '#9971db';
-    try { const b = WEMB2.tint.baseColors(WEMB2.editor.P); const g = (WEMB2.editor.P && WEMB2.editor.P.globals) || {}; p = g.primary || b.primary || p; s = g.secondary || b.secondary || s; } catch (e) {}
-    return [p, s];
-  }
+  const palette = (it) => WEMB2.tint.accents(WEMB2.editor?.P, it?.paletteLib);
   /* 처음 놓을 때 크기(틀 칸에 들어가면 칸이 정한다) */
   const SIZE = { header: [1920, 72], nav: [220, 900], kpi: [620, 170], chart: [620, 340], table: [620, 340], events: [620, 320], status: [620, 260], gauge: [620, 230], panel: [620, 300], scene: [1920, 1080] };
   /* 내용 배율 — 원래 크기(nw × nh, 놓을 때 SIZE · 칸에서는 열 배율로) 대비 지금 상자. 가로 기준이고, 세로가 원래의 절반 아래로 눌리지 않을 만큼까지 */

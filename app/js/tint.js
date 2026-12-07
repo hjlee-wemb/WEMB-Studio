@@ -134,6 +134,78 @@ WEMB2.tint = (function () {
       });
   }
 
+  /* 새 블록의 팔레트는 템플릿의 공유 시트를 건드리지 않고 그 블록 안에서만 적용한다. */
+  const scopedStyles = new Map();
+  const sourceRules = new WeakMap();
+  const colorAttrs = ['style', 'fill', 'stroke', 'stop-color', 'flood-color', 'lighting-color', 'color'];
+  const colorSelector = colorAttrs.map((attr) => '[' + attr + ']').join(',');
+  function colorText(css, P, O, g) {
+    const urls = [];
+    const safe = css.replace(/\burl\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)/gi, (url) => '\u0001' + (urls.push(url) - 1) + '\u0001');
+    const mapped = O?.tokens ? recolorTokens(safe, P, O, g) : recolorCss(safe, P);
+    return mapped.replace(/\u0001(\d+)\u0001/g, (_, i) => urls[+i]);
+  }
+  function sourceCss(st) {
+    if (sourceRules.has(st)) return sourceRules.get(st);
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(st.__orig ?? st.textContent);
+    /* 키프레임 · 글꼴 같은 이름이 전역인 규칙은 원본 시트가 맡는다. */
+    const localRules = (rules) => [...rules].map((r) => {
+      if (r.type === CSSRule.STYLE_RULE) return r.cssText;
+      if (r.type === CSSRule.MEDIA_RULE) return '@media ' + r.conditionText + '{' + localRules(r.cssRules) + '}';
+      if (r.type === CSSRule.SUPPORTS_RULE) return '@supports ' + r.conditionText + '{' + localRules(r.cssRules) + '}';
+      return '';
+    }).join('\n');
+    const css = localRules(sheet.cssRules);
+    sourceRules.set(st, css);
+    return css;
+  }
+  function blockPalette(it) {
+    const asset = it.t === 'stock' && WEMB2.stock.get(it.ref), target = opt(it.paletteLib);
+    if (!asset || !target || asset.lib === it.paletteLib || asset.cat === 'screen' || asset.cat === 'icon') return null;
+    const { primary, secondary, success, warning, error, neutral, vivid } = cur;
+    const colors = { primary: primary || target.seed, secondary: secondary || (primary ? null : target.sub || '#4c1d95'), success, warning, error, neutral, vivid };
+    const id = 'v2-palette-' + (asset.px || asset.lib) + '-' + it.paletteLib;
+    return { id, asset, colors, key: JSON.stringify(colors) };
+  }
+  function paintBlock(el, inner, palette) {
+    if (!palette) { delete el.dataset.v2Palette; return; }
+    const { id, asset, colors, key } = palette;
+    el.dataset.v2Palette = id;
+    let scope = scopedStyles.get(id);
+    if (scope?.key !== key) {
+      let style = scope?.style;
+      if (!style && asset.px) { style = document.createElement('style'); document.head.appendChild(style); }
+      if (style) {
+        const screens = WEMB2.stock.SCREENS, used = new Set();
+        const css = [asset.px, ...(screens[asset.px]?.deps || [])].map((px) => {
+          const s = screens[px], P = params(s.lib, colors);
+          return [px + '-style', px + '-light-style', s.extra].map((name) => {
+            const st = name && document.getElementById(name);
+            if (!st || used.has(name)) return '';
+            used.add(name);
+            return colorText(sourceCss(st), P, opt(s.lib), colors);
+          }).join('\n');
+        }).join('\n');
+        style.textContent = '@scope ([data-v2-palette="' + id + '"]) {\n' + css + '\n}';
+      }
+      scope = { style, key, colors, params: params(asset.lib, colors) };
+      scopedStyles.set(id, scope);
+    }
+    inner.querySelectorAll(colorSelector).forEach((node) => {
+      if (node.closest('.v2-brand')) return;
+      colorAttrs.forEach((attr) => {
+        const value = node.getAttribute(attr);
+        if (!value) return;
+        const result = colorText(value, scope.params);
+        if (result !== value) node.setAttribute(attr, result);
+      });
+    });
+  }
+  function blockSheets(items) {
+    return [...new Set(items.map((it) => scopedStyles.get(blockPalette(it)?.id)?.style?.textContent).filter(Boolean))];
+  }
+
   let cur = norm(null);
   let curKey = '';
   const keyOf = (g) => JSON.stringify(norm(g));
@@ -172,11 +244,13 @@ WEMB2.tint = (function () {
       const px = [...r.classList].map((c) => /^(.+)-root$/.exec(c)).filter(Boolean).map((m) => m[1]).find((p) => WEMB2.stock.SCREENS[p]);
       if (!px) return;
       const O = opt(WEMB2.stock.SCREENS[px].lib) || {};
+      const scope = scopedStyles.get(r.closest('[data-v2-palette]')?.dataset.v2Palette);
+      const colors = scope?.colors || g;
       let deg = 0;
-      if (g.primary) deg = T.norm(rgbToHsl(hexToRgb(g.primary)).h - (O.refHue != null ? O.refHue : 215));
+      if (colors.primary) deg = T.norm(rgbToHsl(hexToRgb(colors.primary)).h - (O.refHue != null ? O.refHue : 215));
       r.querySelectorAll('img').forEach((im) => {
         const src = im.getAttribute('src') || '';
-        const keep = (O.keep && O.keep.test(src)) || (O.raster && O.raster.test(src));
+        const keep = (O.keep && O.keep.test(src)) || (O.raster && O.raster.test(src)) || (scope && (im.closest('.v2-brand') || !/\.svg(?:[?#]|$)/i.test(src)));
         im.style.filter = !keep && Math.abs(deg) > 1 ? 'hue-rotate(' + deg.toFixed(1) + 'deg)' : '';
       });
     });
@@ -204,10 +278,16 @@ WEMB2.tint = (function () {
     const n = {};
     (project.pages || []).forEach((g) => g.items.forEach((it) => {
       const s = it.t === 'stock' && WEMB2.stock.get(it.ref);
-      if (s) n[s.lib] = (n[s.lib] || 0) + (s.cat === 'screen' ? 10 : 1);
+      if (!s) return;
+      const lib = opt(it.paletteLib) ? it.paletteLib : s.lib;
+      n[lib] = (n[lib] || 0) + (s.cat === 'screen' ? 10 : 1);
     }));
     const lib = Object.keys(n).sort((a, b) => n[b] - n[a])[0] || (project.brief && project.brief.needs && project.brief.lib) || undefined;   /* AI 로 짠 화면은 고른 디자인 */
     return { primary: lib ? seedOf(lib) : '#2861ff', secondary: (lib && (opt(lib) || {}).sub) || '#4c1d95', success: SEM_DEFAULT.success, warning: SEM_DEFAULT.warning, error: SEM_DEFAULT.error, lib };
   }
-  return { apply, paintSheet: (px) => { if (curKey) paintSheet(px); }, paintImages, baseColors, DEF, isDefault, norm, seedOf, current: () => cur };
+  function accents(project, lib) {
+    const base = opt(lib) ? { primary: seedOf(lib), secondary: opt(lib).sub || '#4c1d95' } : project ? baseColors(project) : { primary: '#6780e4', secondary: '#9971db' };
+    return [project?.globals?.primary || base.primary, project?.globals?.secondary || base.secondary];
+  }
+  return { apply, paintSheet: (px) => { if (curKey) paintSheet(px); }, paintImages, baseColors, accents, blockPalette, paintBlock, blockSheets, DEF, isDefault, norm, seedOf, current: () => cur };
 })();

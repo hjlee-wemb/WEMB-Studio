@@ -33,7 +33,7 @@ WEMB2.layout = (function () {
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const isCol = (id) => /^c\d+$/.test(id);
   /* 칸 — [{ id, x, y, w, h, label, bg?, hollow? }] (hollow 열은 칸이 아니라 열 경계 계산용) */
-  function slots(L, W, H) {
+  function slots(L, W, H, items) {
     if (!L) return [];
     const out = [];
     const hd = +L.header || 0, ft = +L.footer || 0, sd = +L.side || 0, pad = +L.pad || 0, gap = +L.gap || 0;
@@ -64,6 +64,8 @@ WEMB2.layout = (function () {
     });
     if (st && mid && fx != null) out.push({ id: 'strip', x: fx, y: hd + pad, w: fw, h: st, label: '위 띠' });
     if (ft) out.push(dtFoot ? { id: 'footer', x: fx, y: H - pad - ft, w: fw, h: ft, label: '하단' } : { id: 'footer', x: x0, y: H - pad - ft, w: cw, h: ft, label: '하단' });
+    const strip = L.flow && items && flowStrip(items, out, gap);
+    if (strip) shiftColumns(out, strip.h + gap);
     return out;
   }
   /* 크기 · 배율 규칙(원래 크기 · 열 배율 · 원래 크기 맞추기)은 app/js/fit.js 한 곳 */
@@ -81,6 +83,19 @@ WEMB2.layout = (function () {
       sideNatural: sideNatural(it), insetHeader: insetHeader(it),
       wideNatural: it.t === 'stock' && it.fit !== 'cover' && it.nw > 0,
     };
+  }
+  function flowStrip(items, S, gap) {
+    const list = items.filter((it) => it.slot === 'strip' && !it.hide && !it._drag).sort((a, b) => (a.so || 0) - (b.so || 0) || a.y - b.y);
+    const cols = S.filter((s) => isCol(s.id));
+    if (!list.length || !cols.length) return null;
+    const first = cols[0], last = cols[cols.length - 1];
+    const nat = list.map(natOf);
+    const avail = last.x + last.w - first.x - gap * (list.length - 1);
+    const k = Math.min(1, avail / nat.reduce((p, n) => p + n[0], 0));
+    return { list, x: first.x, y: first.y, w: avail / list.length, h: Math.max(...nat.map((n) => n[1])) * k, k };
+  }
+  function shiftColumns(S, height) {
+    S.forEach((s) => { if (isCol(s.id) && !s.hollow) { s.y += height; s.h -= height; } });
   }
   /* 흐름 배치(L.flow — 풀어 깐 템플릿에 틀을 고른 화면). 판 전체를 한 번에 잰다:
      - 원래 크기 = 템플릿에서 잰 상자(it.o) · 스톡 크기 · 기본 부품 크기
@@ -104,19 +119,14 @@ WEMB2.layout = (function () {
       F().setNat(it, k);
     };
     /* 위 띠(KPI 줄, slot 'strip') — 열 전체 폭 맨 위 한 줄, 카드는 폭을 똑같이 나눠 갖는다. 열은 그 아래에서 시작 */
-    const strip = listOf('strip').sort((a, b) => (a.so || 0) - (b.so || 0));
-    const colsAll = SA.filter((s) => isCol(s.id));
-    if (strip.length && colsAll.length) {
-      const sx = colsAll[0].x, sw = colsAll[colsAll.length - 1].x + colsAll[colsAll.length - 1].w - sx, sy = colsAll[0].y;
-      const nat = strip.map(natOf), avail = sw - gap * (strip.length - 1);
-      const ks = Math.min(1, avail / nat.reduce((p, n) => p + n[0], 0));
-      const sh = Math.max(...nat.map((n) => n[1])) * ks, cw = avail / strip.length;
-      strip.forEach((it, i) => { put(it, sx + i * (cw + gap), sy, cw, sh, ks); });
-      S.forEach((s) => { if (isCol(s.id)) { s.y += sh + gap; s.h -= sh + gap; } });
+    const strip = flowStrip(items, SA, gap);
+    if (strip) {
+      strip.list.forEach((it, i) => { put(it, strip.x + i * (strip.w + gap), strip.y, strip.w, strip.h, strip.k); });
+      shiftColumns(S, strip.h + gap);
     }
     /* 작은 막대(메뉴 버튼 · 도구 모음, 원래 높이 110 미만)는 늘리지 않고 원래 크기 — 원래 오른쪽에 있던 것은 오른쪽에 붙인다 */
     const SMALL = 110;
-    const isSmall = (it) => natOf(it)[1] < SMALL;
+    const isSmall = (it) => !it.slotSizing?.fill && natOf(it)[1] < SMALL;
     /* 열 — 한 열 = 한 줄. 블록은 열 폭 그대로, 높이는 원래 높이 비율로 나눠 열 높이를 꽉 채운다 */
     /* 열 맨 위 KPI 줄(krow — 비운 열이 있는 DT 틀의 KPI 카드): 한 줄에 카드 폭 180 이상으로 몇 장씩, 높이 = 원래 높이 × k */
     const KROW_MIN = 180;
@@ -186,6 +196,11 @@ WEMB2.layout = (function () {
       const list = listOf(s.id);
       if (!list.length || isCol(s.id)) return;
       if (s.bg) { list.forEach((it, i) => { Object.assign(it, { x: s.x, y: s.y, w: s.w, h: s.h }); it.so = i; }); return; }
+      if (list.length === 1 && list[0].slotSizing?.fill) {
+        put(list[0], s.x, s.y, s.w, s.h, 1);
+        list[0].so = 0;
+        return;
+      }
       if (s.id === 'header') {
         list.forEach((it, i) => {
           const nt = natOf(it), full = nt[0] >= W - 40;
@@ -246,17 +261,20 @@ WEMB2.layout = (function () {
     });
   }
   /* 그 점이 든 칸 — 작은 칸(헤더 · 메뉴 · 열 · 하단)이 먼저, 장면 칸은 bg 가 참일 때만(장면 · 바탕 블록) */
-  function slotAt(L, W, H, x, y, bg) {
-    const S = slots(L, W, H).filter((s) => !s.hollow);
+  function slotAt(L, W, H, x, y, bg, items) {
+    const S = slots(L, W, H, items).filter((s) => !s.hollow);
     const inS = (s) => x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h;
     if (bg) return S.find((s) => s.bg) || null;
     return S.find((s) => !s.bg && inS(s)) || null;
   }
-  /* 칸 안에서 y 자리에 넣을 순서 */
-  function orderAt(items, slotId, y, self) {
+  /* 칸 안에서 넣을 순서 — 가로로 나누는 칸은 x 좌표로 */
+  function orderAt(items, slotId, y, self, x) {
     const list = items.filter((it) => it.slot === slotId && it !== self).sort((a, b) => (a.so || 0) - (b.so || 0));
+    const horizontal = x != null && /^(header|footer|strip)$/.test(slotId);
+    const mid = horizontal ? (it) => it.x + it.w / 2 : (it) => it.y + it.h / 2;
+    const pos = horizontal ? x : y;
     let i = 0;
-    while (i < list.length && list[i].y + list[i].h / 2 < y) i++;
+    while (i < list.length && mid(list[i]) < pos) i++;
     return i - 0.5;
   }
   /* 다시 번호 매기기 — 0.5 같은 끼워 넣은 순서를 정수로 */

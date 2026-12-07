@@ -103,6 +103,10 @@ svg { flex: 0 0 auto; }
 .gs-canvas { position: relative; flex: 1; overflow: hidden; background: #0e0e10 radial-gradient(circle at 1px 1px, #1d1d22 1px, transparent 0) 0 0 / 22px 22px; }
 .gs-zsize { position: absolute; left: 0; top: 0; pointer-events: none; }
 .gs-stage { position: absolute; transform-origin: 0 0; }
+.gs-canvas.block-drop-active > .gs-stage::after { content: ''; position: absolute; inset: 0; z-index: 5; pointer-events: none; box-shadow: inset 0 0 0 calc(var(--px) * 2) var(--sel); }
+.gs-canvas.block-drop-active > .gs-start { opacity: 0; }
+.gs-drop-target { position: absolute; z-index: 6; display: grid; place-items: center; pointer-events: none; overflow: hidden; outline: calc(var(--px) * 2) solid var(--sel); outline-offset: calc(var(--px) * -2); background: rgba(59, 151, 227, 0.17); }
+.gs-drop-target span { padding: calc(var(--px) * 4) calc(var(--px) * 8); border-radius: calc(var(--px) * 4); background: #1c4b72; color: #fff; font-size: calc(var(--px) * 12); font-weight: 600; white-space: nowrap; }
 .v2-page { position: relative; isolation: isolate; z-index: 0; width: 1920px; height: 1080px; overflow: hidden; background: #0b0d14; box-shadow: 0 0 0 calc(var(--px, 1px) * 1) var(--line-2), 0 20px 80px rgba(0, 0, 0, 0.6); }
 .v2-page[data-theme='light'] { background: #f3f5f9; }
 .v2-item { position: absolute; }
@@ -145,8 +149,6 @@ svg { flex: 0 0 auto; }
 .gs-ctb button svg { width: 16px; height: 16px; }
 .gs-ctb [data-c='move'] { cursor: move; }
 .gs-guide { position: absolute; z-index: 3; pointer-events: none; background: #ff4fa3; }
-.gs-guide.v { top: -4000px; bottom: -4000px; width: calc(var(--px) * 1); }
-.gs-guide.h { left: -4000px; right: -4000px; height: calc(var(--px) * 1); }
 .gs-marq { position: absolute; z-index: 3; border: calc(var(--px) * 1) solid var(--sel); background: rgba(59, 151, 227, 0.12); pointer-events: none; }
 .gs-hint { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); padding: 8px 14px; border-radius: 20px; background: rgba(27, 27, 31, 0.94); border: 1px solid var(--line-2); color: var(--weak); font-size: 12px; pointer-events: none; white-space: nowrap; }
 .pin-mode .gs-canvas, .pin-mode #gsBoard .v2-item { cursor: crosshair !important; }
@@ -178,7 +180,11 @@ svg { flex: 0 0 auto; }
 .gs-cfit { position: absolute; left: 50%; top: 50%; transform-origin: center; pointer-events: none; }
 .gs-cfit > .v2-screen { position: absolute; inset: 0; }
 .gs-cart { display: grid; place-items: center; height: 100%; color: var(--accent-2); }
+.gs-panel-sample { position: absolute; inset: 11px; overflow: hidden; }
+.gs-panel-sample-head { min-height: 25%; display: flex; align-items: center; padding: 0 8px; color: var(--weak); }
+.gs-panel-sample-head::before { content: ''; width: 40%; height: 2px; border-radius: 1px; background: currentColor; }
 .gs-cname { padding: 6px 8px 0; font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gs-card[data-panel-design] .gs-cname { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 .gs-clib { padding: 0 8px 7px; font-size: 10.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gs-card.c-basic .gs-cname { padding-bottom: 8px; }
 /* 이 칸에 넣으면 글자가 많이 작아지는 블록 — 썸네일 위 알림(app/js/fit.js WARN_K) */
@@ -201,7 +207,8 @@ svg { flex: 0 0 auto; }
 .gs-tile span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gs-tile i { position: absolute; top: 4px; right: 6px; font-style: normal; font-size: 10px; color: var(--dim); }
 .gs-tile:hover, .gs-tile:focus-visible { border-color: var(--accent); background: #24232b; color: #fff; outline: none; }
-.gs-tile[draggable='true'] { cursor: grab; }
+.gs-tile[draggable='true'], .gs-start .gs-startc[draggable='true'] { cursor: grab; user-select: none; }
+.gs-tile[draggable='true'] svg { pointer-events: none; }
 .gs-bkhead { display: flex; align-items: center; gap: 8px; padding: 2px 12px 8px; color: var(--text); }
 .gs-bkhead svg { width: 18px; height: 18px; color: var(--accent-2); }
 .gs-bkhead b { font-size: 14px; }
@@ -328,6 +335,9 @@ svg { flex: 0 0 auto; }
 .gs-selact { display: flex; gap: 4px; margin-top: 8px; }
 .gs-selact button { flex: 1; height: 28px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel-2); font-size: 11.5px; }
 .gs-selact button:hover { border-color: var(--sel); }
+.gs-text-editor { margin-top: 10px; }
+.gs-text-editor .gs-row { margin: 0; }
+.gs-text-editor textarea:disabled { color: var(--weak); resize: none; opacity: 1; }
 .gs-ssec { border-bottom: 1px solid var(--line); }
 .gs-ssh { display: flex; align-items: center; width: 100%; height: 40px; padding: 0 12px; border: 0; background: #202025; color: #c9c9d3; font-size: 13.5px; font-weight: 500; text-align: left; }
 .gs-ssh .gs-car { margin-left: auto; }

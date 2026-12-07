@@ -258,6 +258,7 @@ WEMB2.editor = (function () {
   E.setGlobals = (patch, live) => {
     E.P.globals = Object.assign({}, E.P.globals, patch);
     applyGlobals();
+    if (root && E.view) syncBoard();
     if (!live) commit();
     else notify('globals');
   };
@@ -268,7 +269,8 @@ WEMB2.editor = (function () {
   function open(container, project, pageIndex) {
     E.P = project;
     E.pi = clamp(pageIndex || 0, 0, project.pages.length - 1);
-    E.sel = []; E.inner = null; E.nid = null; E.rep = null; E.repDirty = false; E.pinMode = false; zoom = null; E.dev = 'desktop'; E.view = null;
+    E.sel = []; E.inner = null; E.nid = null; E.rep = null; E.repScope = null; E.repDirty = false; E.pinMode = false; zoom = null; E.dev = 'desktop'; E.view = null;
+    placementDrag = null;
     hist = []; hpos = -1; E.saved = '저장됨';
     container.innerHTML = template();
     root = container.firstElementChild;
@@ -276,7 +278,7 @@ WEMB2.editor = (function () {
     els = {
       wrap: $('#gsWrap', root), stage: $('#gsStage', root), board: $('#gsBoard', root), sel: $('#gsSel', root), ctb: $('#gsCtb', root),
       gv: $('#gsGv', root), gh: $('#gsGh', root), marq: $('#gsMarq', root), hover: $('#gsHover', root), pins: $('#gsPins', root),
-      size: $('#gsZsize', root), hint: $('#gsHint', root), slots: $('#gsSlots', root), start: $('#gsStart', root), hid: $('#gsHid', root),
+      size: $('#gsZsize', root), hint: $('#gsHint', root), slots: $('#gsSlots', root), dropTarget: $('#gsDropTarget', root), start: $('#gsStart', root), hid: $('#gsHid', root),
     };
     E.els = els;
     /* 예전 프로젝트 — 다크 프로젝트에 깔린 '기본이 라이트인' 블록을 한 번 라이트로 바로잡는다(themeFix 표시 후엔 사람이 고른 대로) */
@@ -284,7 +286,7 @@ WEMB2.editor = (function () {
       project.themeFix = 1;
       project.pages.forEach((pg) => pg.items.forEach((i) => {
         const s = i.t === 'stock' && WEMB2.stock.get(i.ref);
-        if (s && !i.theme && s.defTheme === 'light' && project.theme !== 'light') i.theme = 'light';
+        if (s && !i.theme && !i.paletteLib && s.defTheme === 'light' && project.theme !== 'light') i.theme = 'light';
       }));
       WEMB2.store.save(project);
     }
@@ -349,6 +351,7 @@ WEMB2.editor = (function () {
         <div class="gs-stage" id="gsStage">
           <div class="v2-page" id="gsBoard"></div>
           <div class="gs-slots" id="gsSlots" hidden></div>
+          <div class="gs-drop-target" id="gsDropTarget" hidden><span></span></div>
           <div class="gs-hover" id="gsHover" hidden><span></span></div>
           <div class="gs-sel" id="gsSel" hidden><span class="gs-badge"></span>${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((h) => `<i data-h="${h}"></i>`).join('')}</div>
           <div class="gs-ctb" id="gsCtb" hidden><button data-c="up" title="상위 요소">${I.up}</button><button data-c="swap" title="다른 디자인으로 바꾸기 — 같은 자리 · 같은 크기로">${I.swap}</button><button data-c="icon" title="아이콘 바꾸기">${I.icons}</button><button data-c="move" title="끌어서 옮기기">${I.move}</button><button data-c="dup" title="복제 (Ctrl+D)">${I.copy}</button><button data-c="del" title="삭제 (Delete)">${I.trash}</button><button data-c="more" title="더 보기">${I.dots}</button></div>
@@ -411,7 +414,7 @@ WEMB2.editor = (function () {
     els.board.classList.toggle('inner-on', !!E.inner);
     els.board.classList.toggle('outline-on', !!E.outline);
     markInner();
-    drawSlots(); drawStart(); drawSel(); drawPins(); hint(); drawHidden();
+    drawStart(); drawSel(); drawPins(); hint(); drawHidden();
     notify('draw');
   }
   E.draw = draw;
@@ -435,13 +438,15 @@ WEMB2.editor = (function () {
     const h = els.hint;
     const devHint = E.dev === 'wide' ? '와이드 보기 — 화면 폭에 맞춰 늘렸어요. 여기서 옮기거나 바꾼 위치 · 스타일 · 숨김은 와이드에만 적용돼요(글자는 공통)' : '';
     const t = E.pinMode ? '피드백 모드 — 캔버스를 누르면 그 자리에 메모 핀이 꽂혀요 · Esc 로 끝내기'
+      : E.repScope?.kind === 'panel' ? '패널 디자인 — 왼쪽 후보를 고르면 이 화면의 패널에 적용돼요 · Esc 끝내기'
+      : E.repScope?.kind === 'molecule' ? '콘텐츠 분자 — 왼쪽 후보를 고르면 이 화면의 같은 종류에 적용돼요 · Esc 끝내기'
       : E.rep ? '바꾸기 — 왼쪽에서 디자인을 고르면 같은 자리 · 같은 크기로 바로 바뀌어요 · 캔버스에서 다른 블록을 누르면 그 블록을 바꿔요 · Esc 끝내기'
       : E.inner ? '요소 선택 — 끌어서 옮기기 · 손잡이로 크기 · 오른쪽 Styles 로 세부 조절 · 두 번 눌러 글자 · Delete 숨기기 · Esc 상위 요소'
       : selGroup() ? '그룹 — 끌면 같이 옮겨져요 · 다시 누를 때마다 한 단계 안으로 · Ctrl+누르기는 바로 요소 · Esc 바깥 그룹 · 그룹끼리 Ctrl+G 로 또 묶기 · 풀기 Ctrl+Shift+G'
       : E.sel.length > 1 ? E.sel.length + '개 골랐어요 — Ctrl+G 로 그룹 묶기 · 정렬은 오른쪽 배치'
       : tableTarget() ? '글자 · 숫자는 두 번 눌러 바로 고쳐요 · 엑셀에서 표를 복사해 Ctrl+V 하면 ' + (tableTarget().t === 'chart' ? '차트' : WEMB2.comps.PASTE[tableTarget().kind]) + '이 한 번에 바뀌어요 · ⇄ 로 다른 디자인'
       : WEMB2.panels.aiEmpty() ? ''
-      : !E.page.items.length ? '왼쪽 블록(＋)에서 화면 · 패널 · 차트를 끌어다 놓으세요. 화면 블록을 누르면 템플릿 한 장이 통째로 깔려요.'
+      : !E.page.items.length ? '왼쪽 블록(＋)에서 원하는 블록을 골라 캔버스에 끌어 놓거나 클릭해서 추가하세요.'
       : devHint || '요소를 누르면 하나씩 골라져요 — Alt+누르기는 블록 통째로 · 바탕 화면 위를 끌면 여러 블록 고르기 · Ctrl+G 그룹';
     h.textContent = t; h.hidden = !t;
   }
@@ -465,6 +470,9 @@ WEMB2.editor = (function () {
   E.nodeName = (el) => (el ? el.getAttribute('data-name') || el.tagName.toLowerCase() : '');
   function drawSel() {
     if (!root) return;
+    const scope = E.repScope;
+    if (scope && (scope.page !== E.page.id || !E.sel.includes(scope.id) || scope.selectionNid !== (E.nid || null))) endReplace();
+    drawSlots();
     const s = els.sel, ctb = els.ctb;
     let b = null, label = '', kind = '';
     if (E.inner) {
@@ -502,7 +510,19 @@ WEMB2.editor = (function () {
   E.drawSel = drawSel;
 
   /* ── 항목 만들기 ── */
-  function addStock(id, at) {
+  function canvasPalette(old) {
+    const screen = E.items.findLast((it) => it.t === 'stock' && it.lock && !it.hide && ST().get(it.ref)?.cat === 'screen');
+    const lib = (screen && ST().get(screen.ref).lib) || E.page.brief?.lib || E.items.find((it) => it.kit)?.kit || old?.paletteLib || (old?.t === 'stock' && ST().get(old.ref)?.lib);
+    const theme = (screen ? screen.theme : old?.theme) || E.P.theme;
+    return lib ? { lib, theme } : null;
+  }
+  function matchPalette(it, target) {
+    if (!target) return;
+    it.paletteLib = target.lib;
+    if (target.theme !== E.P.theme) it.theme = target.theme;
+    else delete it.theme;
+  }
+  function addStock(id, at, dropSlot) {
     const s = ST().get(id);
     if (!s) return;
     if (s.cat === 'screen') {
@@ -518,28 +538,37 @@ WEMB2.editor = (function () {
     }
     let w = s.w, h = s.h;
     const k = Math.min(1, (E.BW * 0.9) / w, (E.BH * 0.9) / h);
-    if (E.dev !== 'desktop') at = null; /* 와이드에서 넣으면 기본 화면 가운데에 놓고, 와이드 배치는 규칙이 정한다 */
     w = Math.round(w * k); h = Math.round(h * k);
-    const c = at || { x: E.BW / 2 + (E.items.length % 6) * 16, y: E.BH / 2 + (E.items.length % 6) * 16 };
+    const c = (E.dev === 'desktop' && at) || { x: E.BW / 2 + (E.items.length % 6) * 16, y: E.BH / 2 + (E.items.length % 6) * 16 };
     const it = { id: WEMB2.store.uid('it'), t: 'stock', ref: id, x: Math.round(clamp(c.x - w / 2, 0, E.BW - Math.min(w, E.BW))), y: Math.round(clamp(c.y - h / 2, 0, E.BH - Math.min(h, E.BH))), w, h, nw: s.w, nh: s.h, edits: {} };
     if (themeFor(s)) it.theme = themeFor(s);
-    const sl = E.page.layout && at && LY().slotAt(E.page.layout, E.W, E.H, at.x, at.y);
-    if (sl) { it.slot = sl.id; it.so = LY().orderAt((E.view && E.view.items) || E.items, sl.id, at.y); }
+    matchPalette(it, canvasPalette());
+    /* 아이콘 · 분자처럼 패널 크기로 늘리지 않는 자산은 레이아웃에서도 원래 비율을 쓴다. */
+    const view = (E.view && E.view.items) || E.items;
+    const slot = dropSlot || (at && E.dev === 'desktop' && E.page.layout && !dropRole(id) && LY().slotAt(E.page.layout, E.W, E.H, at.x, at.y, false, view));
+    if (dropSlot) seatDrop(it, dropSlot, at);
+    else if (slot) { it.slot = slot.id; it.so = LY().orderAt(view, slot.id, at.y); }
     E.items.push(it);
-    if (sl) LY().renumber(E.items);
+    if (slot) LY().renumber(E.items);
     E.sel = [it.id]; E.inner = null;
     draw(); commit();
   }
-  function addBasic(kind, at) {
+  function mkBasic(kind, theme = E.P.theme) {
+    const lt = theme === 'light';
+    if (kind === 'text') return { t: 'text', text: '텍스트를 입력하세요', w: 520, h: 64, style: { size: 40, weight: 700, color: lt ? '#1b1f2a' : '#ffffff', align: 'left' } };
+    if (kind === 'rect') return { t: 'rect', w: 480, h: 280, style: { fill: lt ? 'rgba(20,30,60,.06)' : 'rgba(255,255,255,.06)', radius: 12, stroke: 1, strokeColor: lt ? '#d5dae5' : '#2c3040' } };
+    if (kind === 'chart') return { t: 'chart', w: 640, h: 360, chart: WEMB2.charts.sample('bar', '새 차트') };
+  }
+  function addBasic(kind, at, dropSlot) {
     const c = (E.dev === 'desktop' && at) || { x: E.BW / 2, y: E.BH / 2 };
-    const lt = E.P.theme === 'light';
-    let it;
-    if (kind === 'text') it = { t: 'text', text: '텍스트를 입력하세요', w: 520, h: 64, style: { size: 40, weight: 700, color: lt ? '#1b1f2a' : '#ffffff', align: 'left' } };
-    else if (kind === 'rect') it = { t: 'rect', w: 480, h: 280, style: { fill: lt ? 'rgba(20,30,60,.06)' : 'rgba(255,255,255,.06)', radius: 12, stroke: 1, strokeColor: lt ? '#d5dae5' : '#2c3040' } };
-    else if (kind === 'chart') it = { t: 'chart', w: 640, h: 360, chart: WEMB2.charts.sample('bar', '새 차트') };
-    else return pickImage(c);
+    const target = canvasPalette();
+    const it = mkBasic(kind, target?.theme);
+    if (!it) return pickImage(c);
+    matchPalette(it, target);
     Object.assign(it, { id: WEMB2.store.uid('it'), x: Math.round(clamp(c.x - it.w / 2, 0, E.BW - it.w)), y: Math.round(clamp(c.y - it.h / 2, 0, E.BH - it.h)) });
+    if (dropSlot) seatDrop(it, dropSlot, at);
     E.items.push(it);
+    if (dropSlot) LY().renumber(E.items);
     E.sel = [it.id]; E.inner = null;
     draw(); commit();
   }
@@ -598,6 +627,14 @@ WEMB2.editor = (function () {
   const sceneLike = (it) => !!it && (it.slot === 'scene' || it.kind === 'scene' || it.fit === 'cover');
   const isDT = () => !!(E.page && E.page.layout && E.page.layout.dt);
   const realCols = (S) => S.filter((s) => LY().isCol(s.id) && !s.hollow);
+  function seatDrop(it, slot, at) {
+    const F = WEMB2.fit;
+    const natural = F.natOf(it);
+    if (it.t === 'stock') F.swapSize(it, slot, { keepBox: true });
+    it.slotSizing = { ...LY().sizingOf(it), natural, fill: true };
+    it.slot = slot.id;
+    it.so = LY().orderAt((E.view && E.view.items) || E.items, slot.id, at.y, null, at.x);
+  }
   function defaultSlot(kind) {
     const L = E.page.layout;
     const S = LY().slots(L, E.W, E.H);
@@ -618,16 +655,16 @@ WEMB2.editor = (function () {
     if (slot) { it.slot = slot; it.so = 999; }
     return it;
   }
-  function addComp(kind, at) {
+  function addComp(kind, at, dropSlot) {
     const C = WEMB2.comps;
     if (!C.NAME[kind]) return;
     const it = mkComp(kind);
-    const L = E.page.layout;
-    let slot = null;
-    if (L) slot = kind === 'scene' ? defaultSlot('scene') : (at && LY().slotAt(L, E.W, E.H, at.x, at.y)) || defaultSlot(kind);
-    if (slot) {
+    matchPalette(it, canvasPalette());
+    const slot = E.page.layout && (kind === 'scene' || !at) && defaultSlot(kind);
+    if (dropSlot) seatDrop(it, dropSlot, at);
+    else if (slot) {
       it.slot = slot.id;
-      it.so = at ? LY().orderAt((E.view && E.view.items) || E.items, slot.id, at.y) : 999;
+      it.so = 999;
     } else {
       const c = (E.dev === 'desktop' && at) || { x: E.BW / 2 + (E.items.length % 6) * 16, y: E.BH / 2 + (E.items.length % 6) * 16 };
       it.w = Math.min(it.w, E.BW); it.h = Math.min(it.h, E.BH);
@@ -886,25 +923,49 @@ WEMB2.editor = (function () {
     if (!L || !L.cols) return;
     if (mode === 'width' && L.c0 && L.c0.length === L.cols.length) L.cols = L.c0.slice();
     else L.c0 = L.cols.slice();
-    draw(); drawSlots(); drawSel(); commit(); notify('geom');
+    draw(); commit(); notify('geom');
     WEMB2.toast(mode === 'width' ? '열 너비를 처음대로 되돌렸어요' : '지금 열 크기를 기본(글자 100%)으로 정했어요');
   }
   Object.assign(E, { addComp, applyFrame, setFrame, slottable, colReset });
-  /* 칸 안내(점선) · 열 경계 손잡이 — 편집 캔버스에만(미리보기 · 썸네일엔 없음) */
-  let hotSlot = null;
+  /* 선택 · 배치 중에만 보이는 가이드와, 열 너비를 바꾸는 손잡이 */
+  let placementDrag = null;
   function drawSlots() {
     const host = els.slots;
-    if (!host) return;
-    const L = E.page && E.page.layout;
-    if (!L) { host.innerHTML = ''; host.hidden = true; return; }
-    host.hidden = false;
+    if (!host || !E.P) return;
+    const L = E.page.layout;
     const view = (E.view && E.view.items) || E.items;
-    const S = LY().slots(L, E.W, E.H);
-    const used = new Set(view.filter((i) => i.slot && !i.hide && !i._drag).map((i) => i.slot));
+    const S = LY().slots(L, E.W, E.H, view);
     const cols = S.filter((s) => LY().isCol(s.id));
-    const sum = (L.cols || [1]).reduce((a, b) => a + (+b || 1), 0);
-    host.innerHTML = S.filter((s) => !s.hollow).map((s) => `<div class="gs-slot${s.bg ? ' bg' : ''}${used.has(s.id) ? '' : ' empty'}${L.wideFoot && !used.has(s.id) && used.size > 1 ? ' quiet' : ''}${hotSlot === s.id ? ' hot' : ''}" data-slot="${s.id}" style="left:${s.x}px;top:${s.y}px;width:${s.w}px;height:${s.h}px"><b>${s.label}</b></div>`).join('') +
-      cols.slice(0, -1).map((s, i) => `<div class="gs-coldiv" data-col="${i}" style="left:${s.x + s.w + (+L.gap || 0) / 2}px;top:${s.y}px;height:${Math.max(s.h, cols[i + 1].h)}px" title="끌어서 열 너비 바꾸기"><i>${Math.round(((+L.cols[i] || 1) / sum) * 100)}% | ${Math.round(((+L.cols[i + 1] || 1) / sum) * 100)}%</i></div>`).join('');
+    const slots = S.filter((s) => !s.bg && !s.hollow && s.w > 0 && s.h > 0);
+    const outline = (box, attr, active = false) => `<div class="gs-slot${active ? ' hot' : ''}" ${attr} style="left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px"></div>`;
+    let guides = '';
+    if (!E.pinMode && placementDrag?.mode === 'library') {
+      const { ref, at } = placementDrag;
+      const role = dropRole(ref);
+      if (role && L) {
+        guides = slots.filter((s) => slotRole(s.id) === role).map((s) => outline(s, `data-slot="${s.id}"`)).join('');
+      } else if (role) {
+        const distance = (it) => Math.hypot(Math.max(it.x - at.x, at.x - it.x - it.w, 0), Math.max(it.y - at.y, at.y - it.y - it.h, 0));
+        guides = view.filter((it) => !it.lock && hasPlacement(it) && placementRole(it) === role)
+          .sort((a, b) => distance(a) - distance(b)).slice(0, 3)
+          .map((it) => outline(it, `data-item="${esc(it.id)}"`)).join('');
+      }
+    } else if (!E.pinMode && placementDrag?.mode === 'move') {
+      const slot = slots.find((s) => s.id === placementDrag.slot);
+      if (slot) guides = outline(slot, `data-slot="${slot.id}"`, true);
+    } else if (!E.pinMode) {
+      const list = selItems().filter((it) => alignmentBlock(geoOf(it)));
+      const id = list[0]?.slot;
+      const slot = id && list.every((it) => it.slot === id) && slots.find((s) => s.id === id);
+      if (slot) guides = outline(slot, `data-slot="${slot.id}"`);
+      else if (list.length) guides = selectionGuides(bbox(list), alignmentPeers(list));
+    }
+
+    const sum = (L?.cols || [1]).reduce((a, b) => a + (+b || 1), 0);
+    const dividers = E.pinMode || placementDrag ? '' : cols.slice(0, -1).map((s, i) => `<div class="gs-coldiv" data-col="${i}" style="left:${s.x + s.w + (+L.gap || 0) / 2}px;top:${s.y}px;height:${Math.max(s.h, cols[i + 1].h)}px" title="끌어서 열 너비 바꾸기"><i>${Math.round(((+L.cols[i] || 1) / sum) * 100)}% | ${Math.round(((+L.cols[i + 1] || 1) / sum) * 100)}%</i></div>`).join('');
+    const markup = guides + dividers;
+    if (markup !== host.__markup) { host.innerHTML = markup; host.__markup = markup; }
+    host.hidden = !markup;
   }
   E.drawSlots = drawSlots;
   function startColDrag(e, i) {
@@ -924,25 +985,26 @@ WEMB2.editor = (function () {
       cols[i] = Math.round((pair * wa / both) * 100) / 100;
       cols[i + 1] = Math.round((pair - cols[i]) * 100) / 100;
       L.cols = cols;
-      syncBoard(); drawSel(); drawSlots();
+      syncBoard(); drawSel();
       const d = els.slots.querySelector('[data-col="' + i + '"]'); if (d) d.classList.add('on');
     };
-    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); drawSlots(); commit(); notify('geom'); };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); els.slots.querySelector('.gs-coldiv.on')?.classList.remove('on'); commit(); notify('geom'); };
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
   }
   /* 칸 사이 옮기기 — 놓은 자리(중심)가 든 칸 · 순서로. 칸 밖(DT 가운데 빈 곳 포함)이면 칸에서 빼 자유 배치(장면 위에 뜬 패널) */
   function reslot(list) {
     const L = E.page.layout;
     if (!L) return;
+    const view = (E.view && E.view.items) || E.items;
     list.forEach((src) => {
       if (!slottable(src) || sceneLike(src)) return;
       const g = geoOf(src);
       const cx = g.x + g.w / 2, cy = g.y + g.h / 2;
-      const s = LY().slotAt(L, E.W, E.H, cx, cy);
+      const s = LY().slotAt(L, E.W, E.H, cx, cy, false, view);
       if (s) {
         if (src.slot !== s.id) delete src.slotSizing;
         src.slot = s.id;
-        src.so = LY().orderAt((E.view && E.view.items) || E.items, s.id, cy, geoOf(src));
+        src.so = LY().orderAt(view, s.id, cy, geoOf(src));
         if (src.dev && src.dev[E.dev]) delete src.dev[E.dev].geo;
       } else if (src.slot) {
         if (E.dev === 'desktop') { src.x = Math.round(g.x); src.y = Math.round(g.y); src.w = Math.round(g.w); src.h = Math.round(g.h); }
@@ -957,32 +1019,83 @@ WEMB2.editor = (function () {
     const it = byId(id);
     if (!it) return;
     if (E.rep !== it.id) WEMB2.panels.resetReplace();
+    E.repScope = null;
     E.rep = it.id; E.repDirty = true;
     if (E.sel.join() !== it.id || E.inner) { E.sel = [it.id]; E.inner = null; E.nid = null; }
     markInner(); drawSel(); hint(); notify('replace');
   }
   function endReplace() {
-    if (!E.rep && !E.repMode) return;
-    E.rep = null; E.repMode = false; E.repDirty = true;
+    if (!E.rep && !E.repScope && !E.repMode) return;
+    E.rep = null; E.repScope = null; E.repMode = false; E.repDirty = true;
     WEMB2.panels.resetReplace();
     markInner(); hint(); notify('replace');
+  }
+  function openReplaceScope(kind, target, selectionNid) {
+    const nid = target.nid || null, current = E.repScope;
+    if (current?.kind === kind && current.id === target.it.id && current.nid === nid && current.page === E.page.id) { current.selectionNid = selectionNid; return; }
+    E.rep = null;
+    E.repScope = { kind, id: target.it.id, nid, selectionNid, page: E.page.id, role: target.role, family: target.family };
+    E.repDirty = true;
+    WEMB2.panels.resetReplace();
+  }
+  function scopeTargets() {
+    const scope = E.repScope;
+    if (!scope || scope.page !== E.page.id) return [];
+    return scope.kind === 'panel' ? WEMB2.panelSkin.entries(E) : WEMB2.molecules.content.targets(E, scope);
+  }
+  async function applyReplaceScope(sid) {
+    const scope = E.repScope;
+    if (!scope || scope.pending) return;
+    const isCurrent = () => E.repScope === scope;
+    scope.pending = true;
+    try {
+      const count = scope.kind === 'panel' ? await WEMB2.panelSkin.apply(E, sid, isCurrent) : await WEMB2.molecules.content.apply(E, scope, sid, isCurrent);
+      if (count && isCurrent()) {
+        scope.applied = sid;
+        E.repDirty = true;
+        notify('replace');
+        WEMB2.toast(scope.kind === 'panel' ? '패널 ' + count + '개의 디자인을 바꿨어요' : '콘텐츠 분자 ' + count + '개를 바꿨어요');
+      }
+    } catch (error) {
+      console.error(error);
+      if (isCurrent()) WEMB2.toast('후보를 불러오지 못했어요.', 'err');
+    } finally { scope.pending = false; }
+  }
+  function replaceSelection(it = byId(E.inner) || selItems()[0]) {
+    if (!it) return;
+    const node = E.inner ? innerEl() : null;
+    const mol = node && WEMB2.molecules.content.locate(E, it, node);
+    const panel = WEMB2.panelSkin.selected(E, it, node);
+    if (mol || panel) return selectNodeOrItem(it, node, false, true);
+    startReplace(it.id);
+  }
+  function selectPanel(it = byId(E.inner) || selItems()[0], node = innerEl()) {
+    const panel = WEMB2.panelSkin.selected(E, it, node);
+    if (panel) selectNodeOrItem(it, panel.nid ? panel.el : null);
+    else if (E.inner) exitInner();
   }
   /* opts.quiet — 알림 없이, opts.batch — 되돌리기 기록은 부른 쪽이 한 번에(질문지 · 디자인 맞추기) */
   function replaceWith(sid, opts) {
     opts = opts || {};
-    const old = byId(E.rep);
+    const old = byId(opts.target || E.rep);
     if (!old) return;
+    const target = !opts.batch && canvasPalette(old);
     let it;
     if (sid.indexOf('comp:') === 0) {
       const k = sid.slice(5);
       if (!WEMB2.comps.NAME[k]) return;
       it = mkComp(k);
+    } else if (sid.startsWith('basic:')) {
+      it = mkBasic(sid.slice(6), target?.theme);
+      if (!it) return;
+      it.id = WEMB2.store.uid('it');
     } else {
       const s = ST().get(sid);
       if (!s) return;
       it = { id: WEMB2.store.uid('it'), t: 'stock', ref: sid, x: 0, y: 0, w: s.w, h: s.h, nw: s.w, nh: s.h, edits: {} };
       if (themeFor(s)) it.theme = themeFor(s);
     }
+    if (!sceneLike(old)) matchPalette(it, target);
     /* 교체는 늘 원래 블록의 자리 · 크기 그대로 — 디자인 · 내용만 바뀐다(사용자 지시).
        - 장면 칸 · 바탕 화면: 비율 지켜 꽉 채움(cover)
        - 그 밖의 블록: it.flex(다시 흐름)로 상자에 맞춘다. 짜임이 다시 흐르는 표준 패널은 그 크기로 다시 놓이고,
@@ -1014,7 +1127,8 @@ WEMB2.editor = (function () {
     it.rb = old.rb || [old.w, old.h];   /* 처음 자리 크기 — 추천 순서(비율)를 이 상자로 잰다 */
     E.items.splice(E.items.indexOf(old), 1, it);
     if (E.page.scTargets) E.page.scTargets = E.page.scTargets.filter((t) => String(t.nid || t).indexOf(old.id + ':') !== 0 && t.it !== old.id);
-    E.sel = [it.id]; E.inner = null; E.nid = null; E.rep = it.id; E.repDirty = true;
+    E.sel = [it.id]; E.inner = null; E.nid = null;
+    if (!opts.target || E.rep) { E.rep = it.id; E.repDirty = true; }
     draw();
     if (!opts.batch) commit({ replacement: { page: E.page.id, from: old.id, to: it.id } });
     if (opts.quiet) return;
@@ -1034,7 +1148,7 @@ WEMB2.editor = (function () {
       WEMB2.toast('이 화면에 디자인 ' + mx.length + '종이 섞였어요 — 한 디자인으로 맞출 수 있어요', '', { label: '디자인 맞추기', fn: () => WEMB2.panels.setLeft('styles') });
     }
   }
-  Object.assign(E, { startReplace, endReplace, replaceWith, sceneLike });
+  Object.assign(E, { startReplace, endReplace, replaceWith, applyReplaceScope, scopeTargets, selectPanel, sceneLike });
   /* 빈 캔버스 고르기 — 판이 비었고 틀도 없으면 캔버스 위에 '2D 대시보드 · 디지털 트윈' 두 가지만 이름으로 띄운다(AI · 설명글 없음, 12-04 사용자 지시).
      고르면 그 종류의 WEMB 표준 화면을 바로 블록으로 풀어 깐다(applyTemplate). 고객 프로젝트 템플릿은 시작 화면의 '프로젝트 템플릿'에서 */
   const START_STD = [
@@ -1052,7 +1166,7 @@ WEMB2.editor = (function () {
     box.dataset.pg = sig;
     const opts = START_STD.filter(([id]) => ST().get(id));
     box.innerHTML = `<div class="gs-startin pair"><h3>무엇으로 시작할까요?</h3>
-      <div class="gs-startcs">${opts.map(([id, name]) => `<button class="gs-startc" data-tpl="${id}"><b>${name}</b></button>`).join('')}</div></div>`;
+      <div class="gs-startcs">${opts.map(([id, name]) => `<button class="gs-startc" draggable="true" data-tpl="${id}" title="클릭하거나 캔버스에 끌어 놓으세요"><b>${name}</b></button>`).join('')}</div></div>`;
   }
   E.drawStart = drawStart;
   /* AI 어시스턴트 열기 — 고객 말을 적는 칸에 바로 글자를 칠 수 있게(app/js/ai.js · panels.js renderAI) */
@@ -1129,12 +1243,18 @@ WEMB2.editor = (function () {
   }
   async function applyTemplate(ref) {
     const sc = ST().get(ref);
-    if (!sc) return;
+    if (!sc || !E.P) return;
+    const project = E.P, page = E.page, itemsBefore = page.items;
+    const count = itemsBefore.length, layout = page.layout;
+    /* 템플릿을 재는 동안 화면을 옮겼거나 블록을 넣었으면 기존 작업을 덮지 않는다. */
+    const current = () => E.P === project && E.page === page && page.items === itemsBefore && page.items.length === count && page.layout === layout;
     await ST().ready(sc);
-    const theme = themeFor(sc) || E.P.theme;
+    if (!current()) return;
+    const theme = themeFor(sc) || project.theme;
     const blocks = await measureBlocks(sc, theme);
+    if (!current()) return;
     /* 잘라 만든 블록은 스톡에 등록하고 프로젝트에 정의를 남긴다(다시 열 때 store.load 가 등록) */
-    blocks.forEach((b) => { if (b.part) { ST().addPart(b.part); E.P.parts = E.P.parts || {}; E.P.parts[b.part.id] = b.part; b.i = ST().get(b.part.id); } });
+    blocks.forEach((b) => { if (b.part) { ST().addPart(b.part); project.parts = project.parts || {}; project.parts[b.part.id] = b.part; b.i = ST().get(b.part.id); } });
     const ok = blocks.filter((b) => b.i);
     const bg = { id: WEMB2.store.uid('it'), t: 'stock', ref, x: 0, y: 0, w: 1920, h: 1080, nw: 1920, nh: 1080, lock: true, edits: { hide: ok.map((b) => b.i.nid) } };
     if (themeFor(sc)) bg.theme = themeFor(sc);
@@ -1146,9 +1266,9 @@ WEMB2.editor = (function () {
       if (themeFor(b.i)) it.theme = themeFor(b.i);
       return it;
     });
-    E.page.items = [bg].concat(items);
-    E.page.noStart = 1;
-    if (/^(새 화면|화면 \d+)$/.test(E.page.name)) E.page.name = sc.name.split(/\s+[—-]\s+/).pop();
+    page.items = [bg].concat(items);
+    page.noStart = 1;
+    if (/^(새 화면|화면 \d+)$/.test(page.name)) page.name = sc.name.split(/\s+[—-]\s+/).pop();
     E.sel = []; E.inner = null; E.nid = null;
     draw(); commit();
     WEMB2.toast(items.length ? `템플릿을 블록 ${items.length}개로 나눠 놓았어요 — 블록을 누르고 ⇄ 로 다른 디자인으로 바꿔 보세요` : '이 템플릿은 나눌 블록이 없어 화면 통째로 놓았어요 — 화면을 누르고 ⇄ 로 바꿀 수 있어요');
@@ -1168,26 +1288,111 @@ WEMB2.editor = (function () {
 
 
   /* ── 캔버스 조작 ── */
+  const BLOCK_DRAG = 'text/v2';
+  const START_TEMPLATE = 'start-template:';
+  function dropRole(ref) {
+    if (!ref) return null;
+    if (ref.startsWith('comp:')) {
+      const kind = ref.slice(5);
+      if (kind === 'scene' || !WEMB2.comps.NAME[kind]) return null;
+      return kind === 'header' ? 'header' : kind === 'nav' ? 'side' : 'panel';
+    }
+    if (ref === 'basic:rect' || ref === 'basic:chart') return 'panel';
+    const stock = ST().get(ref);
+    if (!stock || !['panel', 'chart', 'event'].includes(stock.cat)) return null;
+    return ref.startsWith('hdr:') ? 'header' : 'panel';
+  }
+  const slotRole = (id) => id === 'header' || id === 'side' ? id : 'panel';
+  const hasPlacement = (it) => !it.hide && !sceneLike(it) && (it.slot || it.o || it.rb);
+  const placementRole = (it) => it.slot ? slotRole(it.slot) : isHeaderBlock(it) ? 'header' : it.pk === 'nav' ? 'side' : 'panel';
+  function dropPlacement(ref, at) {
+    const role = dropRole(ref);
+    if (!role) return null;
+    const L = E.page.layout;
+    const slot = L && LY().slotAt(L, E.W, E.H, at.x, at.y, false, E.view.items);
+    /* 슬롯에 든 부품과 템플릿에서 떼어 낸 패널은 자기 자리를 유지한 채 바꿀 수 있다. */
+    let item = E.items.findLast((it) => {
+      const box = geoOf(it);
+      if (!hasPlacement(box)) return false;
+      return at.x >= box.x && at.x < box.x + box.w && at.y >= box.y && at.y < box.y + box.h;
+    });
+    /* 흐름 틀의 헤더는 내부 여백이 있어도 한 자리로 취급한다. */
+    if (L?.flow && slot?.id === 'header' && role === 'header') {
+      item = E.items.findLast((it) => it.slot === 'header' && hasPlacement(geoOf(it))) || item;
+    }
+    if (item?.lock) return null;
+    if (item && role === placementRole(item)) return { mode: 'replace', item, box: geoOf(item), label: '이 자리 크기로 교체' };
+    if (slot && slotRole(slot.id) === role) return { mode: 'slot', slot, box: slot, label: slot.label + '에 맞춰 추가' };
+    return null;
+  }
   function bindCanvas() {
     const wrap = els.wrap;
+    const marker = els.dropTarget, label = marker.firstElementChild;
+    let draggedRef = null;
+    E.startBlockDrag = (e, ref) => {
+      draggedRef = ref;
+      e.dataTransfer.setData(BLOCK_DRAG, ref);
+      e.dataTransfer.effectAllowed = 'copy';
+    };
+    const insideStage = (p) => p.x >= 0 && p.y >= 0 && p.x <= E.W && p.y <= E.H;
+    const showDrop = (target) => {
+      marker.hidden = !target;
+      if (!target) { delete marker.dataset.mode; return; }
+      marker.dataset.mode = target.mode;
+      if (label.textContent !== target.label) label.textContent = target.label;
+      place(marker, target.box);
+    };
+    const clearDrop = () => {
+      wrap.classList.remove('block-drop-active');
+      showDrop(null);
+      if (placementDrag?.mode === 'library') { placementDrag = null; drawSlots(); }
+    };
     wrap.addEventListener('wheel', (e) => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); stepZoom(e.deltaY < 0 ? 1 : -1); }, { passive: false });
-    wrap.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].some((t) => t === 'text/v2' || t === 'Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
-    wrap.addEventListener('drop', (e) => {
+    wrap.addEventListener('dragover', (e) => {
+      const types = e.dataTransfer.types;
+      const block = types.includes(BLOCK_DRAG);
       const at = toStage(e);
-      const v = e.dataTransfer.getData('text/v2');
+      const overStage = block && insideStage(at);
+      if (overStage && !E.pinMode) {
+        wrap.classList.add('block-drop-active');
+        placementDrag = { mode: 'library', ref: draggedRef, at };
+        drawSlots();
+        showDrop(dropPlacement(draggedRef, at));
+      } else clearDrop();
+      if (block ? overStage : types.includes('Files')) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }
+    });
+    wrap.addEventListener('dragleave', (e) => { if (!wrap.contains(e.relatedTarget)) clearDrop(); });
+    root.addEventListener('dragend', () => { draggedRef = null; clearDrop(); });
+    wrap.addEventListener('drop', (e) => {
+      draggedRef = null;
+      clearDrop();
+      const at = toStage(e);
+      const v = e.dataTransfer.getData(BLOCK_DRAG);
       if (v) {
         e.preventDefault();
-        if (v.indexOf('basic:') === 0) addBasic(v.slice(6), at);
-        else if (v.indexOf('comp:') === 0) addComp(v.slice(5), at);
+        if (!insideStage(at)) return;
+        const target = dropPlacement(v, at);
+        if (target?.item) return replaceWith(v, { target: target.item.id });
+        const slot = target?.slot;
+        if (v.startsWith(START_TEMPLATE)) applyTemplate(v.slice(START_TEMPLATE.length));
+        else if (v.indexOf('basic:') === 0) addBasic(v.slice(6), at, slot);
+        else if (v.indexOf('comp:') === 0) addComp(v.slice(5), at, slot);
         else if (v.indexOf('frame:') === 0) applyFrame(v.slice(6));
         else if (v.indexOf('asset:') === 0) { const a = (E.P.assets || []).find((x) => x.id === v.slice(6)); if (a) addImageSrc(a.src, a.w, a.h, at); }
-        else addStock(v, at);
+        else addStock(v, at, slot);
         return;
       }
       const f = [...(e.dataTransfer.files || [])].find((x) => /^image\//.test(x.type));
       if (f) { e.preventDefault(); readImage(f).then((r) => { addAsset(r); addImageSrc(r.src, r.w, r.h, at); }); }
     });
     els.start.addEventListener('pointerdown', (e) => e.stopPropagation());
+    els.start.addEventListener('dragstart', (e) => {
+      const b = e.target.closest('[data-tpl]');
+      if (b) E.startBlockDrag(e, START_TEMPLATE + b.dataset.tpl);
+    });
     els.start.addEventListener('click', (e) => { const tp = e.target.closest('[data-tpl]'); if (tp) { applyTemplate(tp.dataset.tpl); return; } const b = e.target.closest('[data-start]'); if (!b) return; if (b.dataset.start === 'none') { E.page.noStart = 1; drawStart(); commit({ noThumb: true }); return; } applyFrame(b.dataset.start, { fill: true }); });
     els.slots.addEventListener('pointerdown', (e) => { const d = e.target.closest('[data-col]'); if (d) startColDrag(e, +d.dataset.col); });
     wrap.addEventListener('pointerdown', onDown);
@@ -1213,14 +1418,12 @@ WEMB2.editor = (function () {
       if (m === 'group') group();
       if (m === 'ungroup') ungroup();
       if (m === 'del') removeSel();
-      if (m === 'swap') { const t = it ? it.id : list[0] && list[0].id; if (t) startReplace(t); }
+      if (m === 'swap' || m === 'chart') replaceSelection();
       if (m === 'parent') selectParent();
-      if (m === 'block') exitInner();
+      if (m === 'block') selectPanel();
       if (m === 'text') editTextInline();
       if (m === 'hide' && it && E.nid) { hideNode(it, E.nid, true); exitInner(); }
       if (m === 'dupnode' && it && E.nid) dupNode(it, E.nid);
-      if (m === 'chart' && it && E.nid) { chartTypes(b); return; }
-      if (m.indexOf('ct:') === 0 && it && E.nid) replaceChart(it, E.nid, m.slice(3));
       if (m === 'sct' && it && E.nid) toggleTarget(it, E.nid);
       if (m === 'chartback' && list[0]) chartBack(list[0]);
       if (m === 'icon') openIcons(els.ctb.querySelector('[data-c="more"]'));
@@ -1269,7 +1472,7 @@ WEMB2.editor = (function () {
     const b = e.target.closest('[data-c]'); if (!b) return;
     const c = b.dataset.c;
     if (c === 'up') selectParent();
-    if (c === 'swap') { const l = selItems(); const t = E.inner || (l.length === 1 && l[0].id); if (t) startReplace(t); }
+    if (c === 'swap') replaceSelection();
     if (c === 'icon') { if ($('#gsIconPick', root).hidden) openIcons(b); else closeIcons(); }
     if (c === 'dup') duplicate();
     if (c === 'del') { if (E.inner && E.nid) { hideNode(byId(E.inner), E.nid, true); E.nid = null; drawSel(); notify(); } else removeSel(); }
@@ -1282,16 +1485,16 @@ WEMB2.editor = (function () {
     const list = selItems();
     const it = byId(E.inner);
     const isText = node && isTextNode(innerEl());
+    const molecule = node && WEMB2.molecules.content.locate(E, it, innerEl());
     const row = (k, ic, label, key, cls) => `<button data-m="${k}"${cls ? ' class="' + cls + '"' : ''}><span class="gs-mi">${ic}</span><span>${label}</span>${key ? '<kbd>' + key + '</kbd>' : ''}</button>`;
     const sep = '<hr>';
     m.innerHTML = node
       ? `<div class="gs-mh">요소 · ${esc(E.nodeName(innerEl()))}</div>` +
-        row('parent', '↑', '상위 요소 고르기', 'Esc') + row('block', '▣', '블록 통째로 고르기', 'Alt+클릭') + row('swap', '⇄', '이 블록 통째로 다른 디자인으로', '') + sep +
+        row('parent', '↑', '상위 요소 고르기', 'Esc') + row('block', '▣', '패널 전체 고르기', 'Alt+클릭') + row('swap', '⇄', molecule ? '콘텐츠 분자 바꾸기' : '블록 디자인 바꾸기', '') + sep +
         (isText ? row('text', 'T', '글자 고치기', '두 번 클릭') : '') +
         (iconTarget() ? row('icon', '◈', '아이콘 바꾸기', '') : '') +
         row('reset', '↺', '이 요소 원래대로', '', ((it && (bucketRead(it).style || {})[E.nid]) || ((it && bucketRead(it).move) || {})[E.nid] || ((it && it.edits && it.edits.icon) || {})[E.nid]) ? '' : 'off') + sep +
         row('dupnode', '⧉', '이 요소 복제 (줄 · 항목 추가)', '') +
-        (chartLike(innerEl()) ? row('chart', '📊', '차트 바꾸기 (종류 · 값)', '') : '') +
         row('sct', '⚠', isTarget(it, E.nid) ? '시나리오 이상 대상에서 빼기' : '시나리오 이상 대상으로 지정', '') + sep +
         row('hide', '⦸', '이 요소 숨기기', 'Delete', 'danger')
       : `<div class="gs-mh">${selGroup() ? esc(groupName(selGroup())) + ' · ' + list.length + '개' : '블록 · ' + esc(list.length > 1 ? list.length + '개' : itemName(list[0]))}</div>` +
@@ -1471,7 +1674,7 @@ WEMB2.editor = (function () {
         const node = pickable(it) && !e.altKey ? nodeAt(e.target, it, e) : null;
         const inward = () => {
           if (tg) { E.sel = members(tg).map((m) => m.id); E.inner = null; E.nid = null; markInner(); drawSel(); notify('select'); }
-          else selectNodeOrItem(it, node);
+          else selectNodeOrItem(it, node, e.ctrlKey || e.metaKey);
         };
         const free = selItems().filter((m) => !m.lock);
         if (free.length) return startMove(e, at, free, false, inward);
@@ -1487,13 +1690,17 @@ WEMB2.editor = (function () {
       }
     }
     /* 블록 안에서 누른 요소 — 한 번 누르면 바로 그 요소가 골라진다(GrapesJS 처럼). Alt 를 누르면 블록 통째로 */
-    const node = pickable(it) && !e.altKey ? nodeAt(e.target, it, e) : null;
-    const nid = node && node.getAttribute('data-node-id');
+    const deep = !e.altKey || (it.lock && it.t === 'stock' && ST().get(it.ref)?.cat === 'screen');
+    const node = pickable(it) && deep ? nodeAt(e.target, it, e) : null;
+    const select = () => {
+      if (e.altKey && node && WEMB2.panelSkin.selected(E, it, node)) return selectPanel(it, node);
+      selectNodeOrItem(it, e.altKey ? null : node, e.ctrlKey || e.metaKey);
+    };
     /* 고른 요소 안을 잡고 끌면 고른 요소가 움직이고, 그냥 떼면 누른 자리의 (더 안쪽) 요소가 골라진다 */
     const selEl = E.inner === it.id && E.nid ? innerEl() : null;
-    if (selEl && node && selEl.contains(node)) return startNodeMove(e, at, it, selEl, () => { if (node !== selEl) selectNodeOrItem(it, node); });
+    if (selEl && node && selEl.contains(node)) return startNodeMove(e, at, it, selEl, select);
     const sameItem = !E.nid && E.sel.length && E.sel.includes(it.id);
-    if (sameItem && !it.lock) return startMove(e, at, selItems().filter((i) => !i.lock), false, () => { if (node) selectNodeOrItem(it, node); });
+    if (sameItem && !it.lock) return startMove(e, at, selItems().filter((i) => !i.lock), false, () => { if (node || e.altKey || E.sel.length === 1) select(); });
     /* 처음 누른 곳 — 끌면 블록을 옮기고(잠긴 바탕 화면은 제외), 그냥 떼면 그 요소를 고른다 */
     let moved = false;
     const move = (ev) => {
@@ -1508,7 +1715,7 @@ WEMB2.editor = (function () {
     };
     const up = () => {
       window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
-      if (!moved) selectNodeOrItem(it, node);
+      if (!moved) select();
     };
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
   }
@@ -1589,7 +1796,18 @@ WEMB2.editor = (function () {
     const pick = (vis.find(([el]) => painted(el)) || vis[0] || [])[0];
     return pick || first;
   }
-  function selectNodeOrItem(it, node) {
+  function selectNodeOrItem(it, node, raw = false, forceScope = false) {
+    const panel = !raw && WEMB2.panelSkin.selected(E, it, node);
+    const text = !forceScope && isTextNode(node);
+    const molecule = !raw && node && !panel?.chrome && WEMB2.molecules.content.locate(E, it, node);
+    if (molecule && (!text || molecule.role === 'chart')) {
+      if (!text) node = molecule.el;
+      openReplaceScope('molecule', molecule, node.getAttribute('data-node-id'));
+    } else if (panel) {
+      if (!text) node = panel.nid ? panel.el : null;
+      openReplaceScope('panel', panel, node?.getAttribute('data-node-id') || null);
+    }
+    else if (E.repScope) endReplace();
     E.sel = [it.id];
     if (node) { E.inner = it.id; E.nid = node.getAttribute('data-node-id'); } else { E.inner = null; E.nid = null; }
     markInner(); drawSel(); hint(); notify('select');
@@ -1686,47 +1904,102 @@ WEMB2.editor = (function () {
   function startMove(e, at, list, _, onClick) {
     e.preventDefault(); e.stopPropagation();
     const bb0 = bbox(list);
-    const start = list.map((i) => { const t = geoTarget(i); return { i: t, x: t.x, y: t.y }; });
-    const others = E.items.filter((i) => !list.includes(i) && !i.hide).map(geoOf);
+    const start = list.map((src) => { const g = geoOf(src); return { src, dev: src.dev, x: g.x, y: g.y }; });
     let moved = false;
-    const lay = !!E.page.layout;
+    const L = E.page.layout;
+    const canSlot = L && list.some((it) => slottable(it) && !sceneLike(it));
+    const slotFor = (b) => canSlot && LY().slotAt(L, E.W, E.H, b.x + b.w / 2, b.y + b.h / 2, false, E.view.items);
     const move = (ev) => {
       const p = toStage(ev);
       let dx = p.x - at.x, dy = p.y - at.y;
       if (!moved && Math.abs(dx) * scale < 3 && Math.abs(dy) * scale < 3) return;
-      if (!moved && lay) list.forEach((i) => { if (i.slot) i._drag = 1; });
+      if (!moved) {
+        start.forEach((s) => { s.target = geoTarget(s.src); if (L && s.src.slot) s.src._drag = 1; });
+        if (L) syncBoard();
+      }
       moved = true;
       if (ev.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
-      const sn = ev.altKey ? { dx: 0, dy: 0 } : snapBox({ x: bb0.x + dx, y: bb0.y + dy, w: bb0.w, h: bb0.h }, others);
-      dx += sn.dx; dy += sn.dy;
-      start.forEach((s) => { s.i.x = Math.round(s.x + dx); s.i.y = Math.round(s.y + dy); });
+      const box = { x: bb0.x + dx, y: bb0.y + dy, w: bb0.w, h: bb0.h };
+      let v = null, h = null;
+      if (!ev.altKey && !slotFor(box)) {
+        const peers = alignmentPeers(list);
+        v = matchingGuide(box, peers, 'x', 6 / scale);
+        h = matchingGuide(box, peers, 'y', 6 / scale);
+        dx += v?.delta || 0; dy += h?.delta || 0;
+      }
+      start.forEach((s) => { s.target.x = Math.round(s.x + dx); s.target.y = Math.round(s.y + dy); });
       syncBoard();
-      if (lay) { const b = bbox(list); const hs = list.some(slottable) && LY().slotAt(E.page.layout, E.W, E.H, b.x + b.w / 2, b.y + b.h / 2); hotSlot = hs ? hs.id : null; drawSlots(); }
+      const slot = slotFor(bbox(list));
+      placementDrag = { mode: 'move', slot: slot?.id };
+      showAlignment(els.gv, slot ? null : v, 'x');
+      showAlignment(els.gh, slot ? null : h, 'y');
       drawSel();
     };
-    const up = () => {
-      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+    const end = (ev) => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
       els.gv.hidden = els.gh.hidden = true;
-      if (moved && lay) { reslot(list); list.forEach((i) => { delete i._drag; }); hotSlot = null; syncBoard(); drawSlots(); drawSel(); }
-      if (moved) commit();
-      else if (onClick) onClick();
+      if (!moved) { if (ev.type === 'pointerup' && onClick) onClick(); return; }
+      const canceled = ev.type === 'pointercancel';
+      if (canceled) {
+        start.forEach((s) => {
+          if (E.dev === 'desktop') Object.assign(s.src, { x: s.x, y: s.y });
+          else if (s.dev) s.src.dev = s.dev;
+          else delete s.src.dev;
+        });
+      } else if (L) reslot(list);
+      if (L) list.forEach((i) => { delete i._drag; });
+      placementDrag = null;
+      if (L || canceled) syncBoard();
+      drawSel();
+      if (!canceled) commit();
     };
-    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
   }
-  function snapBox(b, others) {
-    const th = 6 / scale;
-    const xs = [0, E.W / 2, E.W], ys = [0, E.H / 2, E.H];
-    others.forEach((o) => { xs.push(o.x, o.x + o.w / 2, o.x + o.w); ys.push(o.y, o.y + o.h / 2, o.y + o.h); });
-    const pick = (edges, lines) => {
-      let best = null;
-      edges.forEach((v) => lines.forEach((l) => { const d = l - v; if (Math.abs(d) <= th && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, l }; }));
-      return best;
+  const alignmentBlock = (it) => !it.hide && !sceneLike(it) && it.w > 0 && it.h > 0 && !(it.lock && it.w >= E.W * 0.9 && it.h >= E.H * 0.9);
+  function alignmentPeers(list) {
+    const ids = new Set(list.map((it) => it.id));
+    return (E.view?.items || E.items).filter((it) => !ids.has(it.id) && alignmentBlock(it));
+  }
+  function matchingGuide(box, peers, axis, tolerance, useBoard = true) {
+    const vertical = axis === 'x', size = vertical ? 'w' : 'h';
+    const cross = vertical ? 'y' : 'x', crossSize = vertical ? 'h' : 'w';
+    const limit = vertical ? E.W : E.H, crossLimit = vertical ? E.H : E.W;
+    const edges = (b) => [b[axis], b[axis] + b[size] / 2, b[axis] + b[size]];
+    const own = edges(box);
+    let best = null;
+    const consider = (line, peer) => {
+      const distance = peer ? Math.max(peer[cross] - box[cross] - box[crossSize], box[cross] - peer[cross] - peer[crossSize], 0) : Infinity;
+      for (const edge of own) {
+        const delta = line - edge;
+        if (Math.abs(delta) > tolerance) continue;
+        if (best && (Math.abs(best.delta) < Math.abs(delta) || (Math.abs(best.delta) === Math.abs(delta) && best.distance <= distance))) continue;
+        const from = peer ? Math.min(box[cross], peer[cross]) : 0;
+        const to = peer ? Math.max(box[cross] + box[crossSize], peer[cross] + peer[crossSize]) : crossLimit;
+        best = { line, delta, from, to, distance };
+      }
     };
-    const bx = pick([b.x, b.x + b.w / 2, b.x + b.w], xs), by = pick([b.y, b.y + b.h / 2, b.y + b.h], ys);
-    els.gv.hidden = !bx; els.gh.hidden = !by;
-    if (bx) els.gv.style.left = bx.l + 'px';
-    if (by) els.gh.style.top = by.l + 'px';
-    return { dx: bx ? bx.d : 0, dy: by ? by.d : 0 };
+    peers.forEach((peer) => edges(peer).forEach((line) => consider(line, peer)));
+    if (useBoard) [0, limit / 2, limit].forEach((line) => consider(line));
+    return best;
+  }
+  function alignmentBox(guide, axis) {
+    const vertical = axis === 'x', limit = vertical ? E.H : E.W, extent = vertical ? E.W : E.H;
+    const from = clamp(guide.from, 0, limit), length = Math.max(0, Math.min(guide.to, limit) - from);
+    const width = 1 / scale, line = clamp(guide.line, 0, extent - width);
+    return vertical ? { x: line, y: from, w: width, h: length } : { x: from, y: line, w: length, h: width };
+  }
+  function showAlignment(el, guide, axis) {
+    el.hidden = !guide;
+    if (guide) place(el, alignmentBox(guide, axis));
+  }
+  function selectionGuides(box, peers) {
+    const v = matchingGuide(box, peers, 'x', 1 / scale, false) || { line: box.x, from: 0, to: box.y };
+    const h = matchingGuide(box, peers, 'y', 1 / scale, false) || { line: box.y, from: 0, to: box.x };
+    return ['x', 'y'].map((axis) => {
+      const b = alignmentBox(axis === 'x' ? v : h, axis);
+      return b.w > 0 && b.h > 0 ? `<i class="gs-layout-axis ${axis}" style="left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px"></i>` : '';
+    }).join('');
   }
   /* 지금 보이는 판(와이드 등 E.view)에서의 항목 — 크기 · 배율을 볼 때 */
   function viewOf(it) { return ((E.view && E.view.items) || []).find((v) => v.id === it.id) || it; }
@@ -1754,7 +2027,7 @@ WEMB2.editor = (function () {
         if (h.includes('w')) x = s0.x + s0.w - w;
         if (h.includes('n')) y = s0.y + s0.h - hh;
       }
-      if (src.slot && E.page.layout) { slotResize(src, h, s0, w, hh); syncBoard(); drawSlots(); drawSel(); notify('geom'); return; }
+      if (src.slot && E.page.layout) { slotResize(src, h, s0, w, hh); syncBoard(); drawSel(); notify('geom'); return; }
       Object.assign(it, { x: Math.round(x), y: Math.round(y), w: Math.round(Math.max(8, w)), h: Math.round(Math.max(8, hh)) });
       syncBoard();
       drawSel(); notify('geom');
@@ -1810,7 +2083,17 @@ WEMB2.editor = (function () {
     markInner(); drawSel(); hint(); notify('select');
   }
   E.exitInner = exitInner;
-  function markInner() { els.board.querySelectorAll('.v2-item').forEach((x) => { x.classList.toggle('inner-host', x.dataset.id === E.inner); x.classList.toggle('is-rep', x.dataset.id === E.rep); }); markTargets(); }
+  function markInner() {
+    const targets = scopeTargets();
+    const panels = new Set(targets.filter((t) => !t.nid).map((t) => t.it.id));
+    els.board.querySelectorAll('.v2-item').forEach((x) => {
+      x.classList.toggle('inner-host', x.dataset.id === E.inner);
+      x.classList.toggle('is-rep', x.dataset.id === E.rep || panels.has(x.dataset.id));
+    });
+    els.board.querySelectorAll('.v2-rep-part').forEach((el) => el.classList.remove('v2-rep-part'));
+    targets.forEach((t) => { if (t.nid) t.el.classList.add('v2-rep-part'); });
+    markTargets();
+  }
   E.markInner = markInner;
 
   /* ── 요소 복제 · 차트 바꾸기 · 시나리오 이상 대상 ── */
@@ -1832,23 +2115,12 @@ WEMB2.editor = (function () {
     draw(); commit();
     WEMB2.toast('복제했어요 — 사본의 글자는 두 번 눌러 고치고, 지우려면 Delete(숨기기)');
   }
-  const chartLike = (el) => !!(el && (el.querySelector('svg, canvas') || /chart|graph|plot|trend|donut|gauge|그래프|차트/i.test(el.getAttribute('data-name') || '')) && el.offsetWidth >= 80 && el.offsetHeight >= 50);
-  function chartTypes(btn) {
-    const m = $('#gsMore', root);
-    m.innerHTML = '<div class="gs-mh">차트 바꾸기 — 종류</div>' + WEMB2.charts.TYPES.map(([k, n]) => `<button data-m="ct:${k}"><span class="gs-mi">📊</span><span>${n}</span></button>`).join('');
-    m.hidden = false;
-  }
-  /* 템플릿 차트 → V2 차트 블록. 원래 노드는 숨기고 그 자리 · 크기에 놓는다(값 · 라벨은 오른쪽 Styles › Chart) */
   function replaceChart(it, nid, type) {
-    const el = innerEl(); if (!el) return;
-    const b = elBox(el);
-    const title = (el.getAttribute('data-name') || '').split('/').pop().replace(/^(chart|graph)\s*/i, '') || '차트';
-    const c = { id: WEMB2.store.uid('it'), t: 'chart', x: Math.round(b.x), y: Math.round(b.y), w: Math.max(160, Math.round(b.w)), h: Math.max(110, Math.round(b.h)), chart: WEMB2.charts.sample(type, ''), replaced: { it: it.id, nid } };
-    hideNode(it, nid, true);
-    E.items.push(c);
-    E.sel = [c.id]; E.inner = null; E.nid = null;
-    draw(); commit();
-    WEMB2.toast('차트를 바꿨어요 — 오른쪽 Styles › Chart 에서 종류 · 라벨 · 값을 고쳐요' + (title ? '' : ''));
+    const el = els.board.querySelector('.v2-item[data-id="' + it.id + '"] ' + R().sel(nid));
+    const target = el && WEMB2.molecules.content.locate(E, it, el);
+    if (target?.role !== 'chart') return;
+    selectNodeOrItem(it, target.el, false, true);
+    return applyReplaceScope('molecule-chart:' + type);
   }
   function chartBack(c) {
     const r = c.replaced; const it = r && byId(r.it);
@@ -1901,8 +2173,9 @@ WEMB2.editor = (function () {
     if (!pickable(it)) return;
     const node = nodeAt(e.target, it, e);
     if (!node) return;
-    selectNodeOrItem(it, node);
-    editTextInline();
+    const text = isTextNode(node);
+    selectNodeOrItem(it, node, text);
+    if (text) editTextInline();
   }
   /* 자리가 모자라 숨긴 블록(fhide) — 캔버스 왼쪽 아래에 늘 보이게 두고, 펼치면 하나씩 · 모두 다시 보이게(가장 덜 찬 열로) */
   let hidOpen = false;
@@ -1987,6 +2260,7 @@ WEMB2.editor = (function () {
   }
   E.editTextInline = editTextInline;
   function setText(it, nid, txt) {
+    if (it.t === 'text' && !nid) { if (it.text !== txt) { it.text = txt; draw(); commit(); } return; }
     /* 기본 부품 — 고친 글자를 부품 값(data)으로(오른쪽 내용 칸 · 엑셀 붙여넣기와 같은 값) */
     if (it.t === 'comp' && String(nid).indexOf(it.id + ':') === 0 && WEMB2.comps.setText(it, String(nid).slice(it.id.length + 1), txt)) { draw(); commit(); return; }
     it.edits = Object.assign({}, it.edits);
@@ -2022,8 +2296,7 @@ WEMB2.editor = (function () {
     const done = () => {
       el.removeEventListener('blur', done); el.removeEventListener('keydown', onK);
       el.contentEditable = 'false'; el.classList.remove('gs-editing');
-      it.text = el.innerText.replace(/\n$/, '');
-      draw(); commit();
+      setText(it, null, el.innerText.replace(/\n$/, ''));
     };
     const onK = (ev) => { ev.stopPropagation(); if (ev.key === 'Escape') el.blur(); };
     el.addEventListener('blur', done); el.addEventListener('keydown', onK);
@@ -2034,6 +2307,8 @@ WEMB2.editor = (function () {
     ['style', 'move'].concat(E.dev === 'desktop' ? ['text'] : []).forEach((k) => { if (b[k]) { b[k] = Object.assign({}, b[k]); delete b[k][nid]; } });
     if (b.hide) b.hide = b.hide.filter((n) => n !== nid);
     if (it.edits && it.edits.icon && it.edits.icon[nid]) { it.edits = Object.assign({}, it.edits); it.edits.icon = Object.assign({}, it.edits.icon); delete it.edits.icon[nid]; }
+    if (it.molecules?.[nid]) delete it.molecules[nid];
+    if (it.panelStyles?.[nid]) delete it.panelStyles[nid];
     draw(); commit();
   }
   Object.assign(E, { setText, hideNode, setNodeStyle, resetNode });
@@ -2043,13 +2318,20 @@ WEMB2.editor = (function () {
     const l = selItems();
     const it = E.inner ? byId(E.inner) : l.length === 1 ? l[0] : null;
     if (!it) return null;
-    if (it.t === 'chart') return it;
+    if (it.t === 'chart' || (E.inner === it.id && WEMB2.molecules.content.chartData(it, E.nid))) return it;
     if (it.fill && WEMB2.std && WEMB2.std.PASTE[it.fill.k]) return it;   /* AI 가 짠 표준 블록 */
     return it.t === 'comp' && WEMB2.comps.PASTE[it.kind] ? it : null;
   }
   function pasteTable(it, txt) {
     const C = WEMB2.comps;
     const rows = C.rowsOf(txt).length;
+    const molecules = WEMB2.molecules.content;
+    const chart = E.inner === it.id && molecules.chartData(it, E.nid);
+    if (chart) {
+      const data = C.fromRows('chartblock', txt, chart);
+      if (data) { molecules.setChart(it, E.nid, data); draw(); commit(); }
+      return;
+    }
     if (it.fill) {
       /* 값 글자를 고쳐 둔 것은 새 값으로, 제목을 고친 것은 남긴다 */
       const keep = {}, host = els.board.querySelector('.v2-item[data-id="' + it.id + '"]');
@@ -2198,7 +2480,7 @@ WEMB2.editor = (function () {
     if (on && E.inner) exitInner();
     root.classList.toggle('pin-mode', on);
     $('#gsPinBtn', root).classList.toggle('on', on);
-    hint();
+    drawSel();
   }
   E.setPinMode = setPinMode;
   function addPin(at) {
@@ -2287,7 +2569,7 @@ WEMB2.editor = (function () {
     const typing = /INPUT|TEXTAREA|SELECT/.test(ae.tagName) || ae.isContentEditable;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key;
-    if (k === 'Escape' && E.rep && (!typing || ae.matches('#gsQ, #gsRepLib'))) { e.preventDefault(); endReplace(); return; }
+    if (k === 'Escape' && (E.rep || E.repScope) && (!typing || ae.matches('#gsQ, #gsRepLib'))) { e.preventDefault(); endReplace(); return; }
     if (typing) return;
     if (k === 'F5' || (mod && k === 'Enter')) { e.preventDefault(); WEMB2.present.start(E.P, E.pi); return; }
     if (mod && (k === 'z' || k === 'Z')) { e.preventDefault(); travel(e.shiftKey ? 1 : -1); return; }

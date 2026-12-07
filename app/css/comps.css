@@ -69,15 +69,17 @@
 .v2c-g:nth-child(2) .vl { stroke: var(--c-s); }
 .v2c-g b { position: absolute; top: calc(min(100%, 120px) / 2 - 14px); font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .v2c-g span { color: var(--tx2); font-size: 13px; }
-/* ── 화면 틀(app/js/layout.js) — 편집 캔버스의 칸 안내 · 열 경계 끌기 ── */
+/* ── 편집 캔버스의 배치 가이드 · 열 너비 손잡이 ── */
 .gs-slots { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
-.gs-slot { position: absolute; border: calc(var(--px) * 1.5) dashed rgba(120, 150, 255, 0.35); border-radius: calc(var(--px) * 6); }
-.gs-slot b { position: absolute; left: calc(var(--px) * 6); top: calc(var(--px) * 4); padding: calc(var(--px) * 2) calc(var(--px) * 6); border-radius: calc(var(--px) * 4); background: rgba(80, 110, 230, 0.85); color: #fff; font-size: calc(var(--px) * 11); font-weight: 600; white-space: nowrap; }
-.gs-slot.empty::after { content: '여기에 부품을 끌어 놓으세요'; position: absolute; inset: 0; display: grid; place-items: center; color: rgba(140, 165, 255, 0.75); font-size: calc(var(--px) * 13); }
-.gs-slot.hot { border-color: #6d8bff; background: rgba(90, 120, 255, 0.12); }
+.gs-slot { position: absolute; outline: calc(var(--px) * 1) dashed rgba(120, 150, 255, 0.74); outline-offset: calc(var(--px) * -1); border-radius: calc(var(--px) * 4); }
+.gs-layout-axis { position: absolute; }
+.gs-layout-axis.x { border-left: calc(var(--px) * 1) dashed rgba(120, 150, 255, 0.74); }
+.gs-layout-axis.y { border-top: calc(var(--px) * 1) dashed rgba(120, 150, 255, 0.74); }
+.gs-slot.hot { outline-color: #6d8bff; outline-width: calc(var(--px) * 2); background: rgba(90, 120, 255, 0.12); }
 .gs-coldiv { position: absolute; width: calc(var(--px) * 12); margin-left: calc(var(--px) * -6); cursor: col-resize; pointer-events: auto; z-index: 3; }
-.gs-coldiv::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: calc(var(--px) * 2); margin-left: calc(var(--px) * -1); background: rgba(109, 139, 255, 0.0); transition: background 0.15s; }
+.gs-coldiv::after { content: ''; position: absolute; left: 50%; top: 50%; height: calc(var(--px) * 26); transform: translateY(-50%); width: calc(var(--px) * 2); margin-left: calc(var(--px) * -1); background: transparent; transition: background 0.15s; }
 .gs-coldiv:hover::after, .gs-coldiv.on::after { background: #6d8bff; }
+.gs-coldiv.on::after { top: 0; height: 100%; transform: none; }
 .gs-coldiv i { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: calc(var(--px) * 2) calc(var(--px) * 6); border-radius: calc(var(--px) * 4); background: #6d8bff; color: #fff; font: 600 calc(var(--px) * 11) / 1.4 sans-serif; font-style: normal; white-space: nowrap; opacity: 0; }
 .gs-coldiv:hover i, .gs-coldiv.on i { opacity: 1; }
 /* 블록 패널 — 화면 틀 타일 · 지금 틀 숫자 */
@@ -87,13 +89,6 @@
 .gs-frameset h6 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--dim); }
 .gs-frameset .gs-props { padding: 0; }
 .gs-fnote { display: block; margin-top: 4px; color: var(--dim); font-size: 11px; line-height: 1.4; }
-/* 칸이 찬 곳은 점선을 감춘다 — 끌어 놓는 중(hot) · 윤곽선 보기에서만 */
-.gs-slot:not(.empty):not(.hot) { border-color: transparent; }
-.gs-slot:not(.empty):not(.hot) b { display: none; }
-#gsBoard.outline-on ~ .gs-slots .gs-slot { border-color: rgba(120, 150, 255, 0.35); }
-/* 표준 디지털 트윈 — 비워 둔 옆 칸은 장면이 보이게 안내를 숨기고, 끌어 온 블록이 닿을 때만 보인다 */
-.gs-slot.quiet:not(.hot) { border-color: transparent; }
-.gs-slot.quiet:not(.hot) b, .gs-slot.quiet:not(.hot)::after { display: none; }
 .gs-slots[hidden] { display: none; }
 .gs-tiles.fr { grid-template-columns: repeat(3, 1fr); }
 .gs-tiles.fr .gs-tile { height: 58px; gap: 3px; font-size: 11px; }
@@ -128,9 +123,8 @@
 .v2c--header.lt.gl { background: linear-gradient(rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.7)); }
 /* ── 블록 교체 · 빈 화면 고르기 ── */
 #gsBoard .v2-item.is-rep { outline: calc(var(--px) * 3) solid #f59e0b !important; outline-offset: calc(var(--px) * -3); }
+#gsBoard .v2-rep-part { outline: calc(var(--px) * 2) solid #f59e0b !important; outline-offset: calc(var(--px) * -2); }
 .gs-ctb.multi [data-c="swap"] { display: none; }
-.gs-slot.bg { border-style: dotted; }
-.gs-slot.bg b { left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .gs-start { position: absolute; inset: 0; display: grid; place-items: center; z-index: 20; pointer-events: none; }
 .gs-start[hidden] { display: none; }
 .gs-startin { pointer-events: auto; width: min(640px, 92%); padding: 26px 28px; border-radius: 14px; border: 1px solid #3a3a42; background: rgba(22, 23, 31, 0.94); text-align: center; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
