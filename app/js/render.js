@@ -51,11 +51,20 @@ WEMB2.render = (function () {
     if (tag === 'img' || tag === 'svg') return el;
     if ((el.textContent || '').trim()) return null;
     const l = [...el.querySelectorAll('img, svg')].filter((x) => !x.parentElement.closest('svg'));
-    return l.length === 1 ? l[0] : null;
+    if (l.length === 1) return l[0];
+    /* 여러 조각으로 그린 아이콘(렌즈 · 몸통 · 그림자 …)은 이름이 아이콘인 칸 통째 — 'Icons' 처럼 여러 아이콘을 늘어놓은 묶음은 아니다 */
+    return l.length > 1 && /icon(?!s)|ico\b/i.test(el.getAttribute('data-name') || '') ? el : null;
   }
   /* 고른 아이콘 그림으로 — img 는 src 만, svg 는 크기는 두고 속을 비운 뒤 배경 그림으로 */
   function putIcon(el, src) {
     if (el.tagName === 'IMG') { el.removeAttribute('srcset'); el.src = src; el.style.setProperty('object-fit', 'contain', 'important'); el.dataset.v2icon = '1'; return; }
+    /* 겹 그림 아이콘 칸 — 조각은 자리만 남기고 숨긴다(칸 크기가 조각에서 나오는 경우가 있어 비우지 않는다) */
+    if (el.tagName.toLowerCase() !== 'svg') {
+      [...el.children].forEach((c) => c.style.setProperty('visibility', 'hidden', 'important'));
+      el.style.setProperty('background', 'url("' + src + '") center / contain no-repeat', 'important');
+      el.dataset.v2icon = '1';
+      return;
+    }
     el.innerHTML = '';
     el.style.setProperty('background', 'url("' + src + '") center / contain no-repeat', 'important');
     el.dataset.v2icon = '1';
@@ -262,7 +271,11 @@ WEMB2.render = (function () {
           if (it.t === 'stock') applyDup(inner, it);
           WEMB2.panelSkin.paint(inner, it);
           if (it.t === 'stock' || it.t === 'comp') applyEdits(inner, it);
-          WEMB2.molecules.content.paint(inner, it, th);
+          /* 교체 내용의 편집은 그린 뒤 입히고, 다음 스타일 갱신 때 원래 요소와 함께 걷는다. */
+          for (const layer of WEMB2.molecules.content.paint(inner, it, th)) {
+            applyEdits(layer, it);
+            (inner.__v2st ||= []).push(...layer.__v2st);
+          }
           el.__key = key;
           el.__skey = styleKey(it);
           painted = true;

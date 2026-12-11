@@ -7,6 +7,8 @@ WEMB2.panels = (function () {
   const ST = () => WEMB2.stock;
   let E = null, root = null, left = null, right = null;
   let leftPanel = 'blocks', rightTab = 'styles';
+  /* 교체(블록 교체 · 분자 · 패널 디자인) 때문에 왼쪽을 저절로 블록 메뉴로 바꿨을 때, 그 전에 보던 메뉴 — 끝나면 되돌린다. 사람이 메뉴를 고르면 잊는다 */
+  let repBack = null;
   let textEdit = null;
   const open = { Chart: true, Component: true, Layout: true, Size: true, Space: true, Position: true, Typography: true, Background: false, Borders: false, Effects: false };   /* Chart = 차트 블록의 종류 · 라벨 · 값(맨 위) */
   const gOpen = { Blocks: true, Colors: true, Brand: true, Theme: true, Typography: true, Presets: true };
@@ -22,10 +24,11 @@ WEMB2.panels = (function () {
     left = $('#gsLeftBody', root); right = $('#gsRight', root);
     $('#gsRail', root).addEventListener('click', (e) => {
       const b = e.target.closest('[data-panel]'); if (!b) return;
+      repBack = null;
       if (leftPanel === b.dataset.panel && !$('#gsLeft', root).hidden) return setLeft(null);
       setLeft(b.dataset.panel);
     });
-    $('#gsLeftClose', root).onclick = () => setLeft(null);
+    $('#gsLeftClose', root).onclick = () => { repBack = null; setLeft(null); };
     $('#gsDocs', root).onclick = () => (WEMB2.guide ? WEMB2.guide.start(E) : docs());
     io = new IntersectionObserver((ents) => ents.forEach((en) => { if (en.isIntersecting) drawCard(en.target); }), { root: left, rootMargin: '300px' });
     E.on(onChange);
@@ -33,7 +36,7 @@ WEMB2.panels = (function () {
     ['pointerdown', 'dblclick', 'pointermove'].forEach((t) => ab.addEventListener(t, (e) => e.stopPropagation()));   /* 예시를 눌러도 판의 선택 · 끌기가 움직이지 않게 */
     ab.addEventListener('click', tipClick);
     ab.addEventListener('keydown', (e) => { if (e.key === 'Escape' && tipOn) { e.preventDefault(); e.stopPropagation(); tip(false); } });
-    setLeft(E.P.pages.some((g) => g.items.length) ? 'layers' : 'blocks');
+    setLeft(E.narrowEditor() ? null : E.P.pages.some((g) => g.items.length) ? 'layers' : 'blocks');
     renderRight();
   }
   const busy = (box) => box && box.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
@@ -46,7 +49,13 @@ WEMB2.panels = (function () {
         resetReplace(); E.markInner(); E.drawSel();
       } else if (!E.byId(E.rep)) E.endReplace();
     }
-    if (E.repDirty) { E.repDirty = false; if ((E.rep || E.repScope) && (leftPanel !== 'blocks' || $('#gsLeft', root).hidden)) setLeft('blocks'); else if (leftPanel === 'blocks' && !$('#gsLeft', root).hidden) fillBlocks(true); }
+    if (E.repDirty) {
+      E.repDirty = false;
+      const on = E.rep || E.repScope, shut = $('#gsLeft', root).hidden;
+      if (on && (leftPanel !== 'blocks' || shut)) { if (!repBack) repBack = { panel: shut ? null : leftPanel }; setLeft('blocks'); }
+      else if (!on && repBack) { const back = repBack.panel; repBack = null; if (leftPanel === 'blocks') setLeft(back); }
+      else if (leftPanel === 'blocks' && !shut) fillBlocks(true);
+    }
     const n = E.P.pages.reduce((k, g) => k + g.pins.filter((p) => !p.done).length, 0);
     $('#gsFbBadge', root).textContent = n || '';
     if (why === 'saved') return;
@@ -65,6 +74,7 @@ WEMB2.panels = (function () {
   const TITLES = { ai: 'AI 어시스턴트', blocks: '블록', layers: '페이지 & 레이어', styles: '글로벌 스타일', scenario: '시나리오', feedback: '피드백' };
   let lastAssetN = -1, lastFrameSig = '', panelDesignKey = '';
   function setLeft(p) {
+    if (p) E.closeNarrowInspector();
     const box = $('#gsLeft', root);
     box.hidden = !p;
     root.querySelectorAll('#gsRail [data-panel]').forEach((b) => b.classList.toggle('on', b.dataset.panel === p));
@@ -158,11 +168,17 @@ WEMB2.panels = (function () {
   }
   function renderBlocks() {
     left.innerHTML = `<div class="gs-bk">
-      <div class="gs-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input type="search" id="gsQ" value="${esc(stock.q)}"></div>
+      <div class="gs-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input type="search" id="gsQ" aria-label="블록 검색" value="${esc(stock.q)}"></div>
       <div class="gs-bkbody" id="gsBkBody"></div></div>`;
     let t = 0;
-    $('#gsQ', left).addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { stock.q = e.target.value; stock.shown = 60; fillBlocks(); }, 160); });
+    $('#gsQ', left).addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { if (E.repScope?.kind === 'icon') rep.q = e.target.value; else { stock.q = e.target.value; stock.shown = 60; } fillBlocks(); }, 160); });
     const body = $('#gsBkBody', left);
+    body.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || (e.key !== 'Enter' && e.key !== ' ')) return;
+      if (!e.target.matches('.gs-card[role="button"]')) return;
+      e.preventDefault();
+      if (!e.repeat) e.target.click();
+    });
     body.addEventListener('dragstart', (e) => {
       const card = e.target.closest('[draggable="true"]');
       if (!card) return;
@@ -179,20 +195,32 @@ WEMB2.panels = (function () {
     body.addEventListener('change', (e) => { if (e.target.id === 'gsDom') { stock.dom = e.target.value; fillBlocks(); } });
     body.addEventListener('click', (e) => {
       if (e.target.closest('[data-repx]')) { E.endReplace(); return; }
+      if (E.repScope?.kind === 'icon') {
+        const ip = e.target.closest('[data-iconsrc]');
+        if (ip) { E.pickIcon(ip.dataset.iconid, ip.dataset.iconsrc); return; }
+        if (e.target.closest('[data-iconreset]')) { E.resetIcon(); return; }
+      }
       if (e.target.closest('[data-askbrief]')) { E.askBrief(); return; }
       const cr = e.target.closest('[data-colreset]');
       if (cr) { E.colReset(cr.dataset.colreset); return; }
       const rt = e.target.closest('[data-rtab]');
-      if (rt) { resetReplace(rt.dataset.rtab); fillBlocks(); return; }
-      if (e.target.closest('[data-repmore]')) { rep.shown += 60; fillBlocks(true); return; }
+      if (rt) { resetReplace(rt.dataset.rtab); fillBlocks(false, e.detail === 0 ? '[data-rtab="' + CSS.escape(rt.dataset.rtab) + '"]' : ''); return; }
+      if (e.target.closest('[data-repmore]')) { more(e, rep); return; }
+      const ro = e.target.closest('[data-repone]');
+      if (ro && E.repScope) { E.repScope.one = ro.dataset.repone === '1'; E.markInner(); E.drawSel(); fillBlocks(true); return; }
       if (E.repScope) { const rc = e.target.closest('[data-sid]'); if (rc) { E.applyReplaceScope(rc.dataset.sid); return; } }
       if (E.rep) { const rc = e.target.closest('[data-sid]'); if (rc && !rc.dataset.sid.startsWith('frame:')) { E.replaceWith(rc.dataset.sid); return; } }
       const g = e.target.closest('[data-bkg]');
-      if (g) { bkClosed[g.dataset.bkg] = !bkClosed[g.dataset.bkg]; fillBlocks(); return; }
-      if (e.target.closest('[data-back]')) { stock.view = ''; stock.lib = ''; stock.shown = 60; fillBlocks(); return; }
+      if (g) { bkClosed[g.dataset.bkg] = !bkClosed[g.dataset.bkg]; fillBlocks(false, e.detail === 0 ? '[data-bkg="' + CSS.escape(g.dataset.bkg) + '"]' : ''); return; }
+      if (e.target.closest('[data-back]')) {
+        const section = stock.view;
+        stock.view = ''; stock.lib = ''; stock.shown = 60;
+        fillBlocks(false, e.detail === 0 ? '[data-view="' + CSS.escape(section) + '"]' : '');
+        return;
+      }
       const tile = e.target.closest('[data-view]');
-      if (tile) { stock.view = tile.dataset.view; stock.lib = ''; stock.shown = 60; fillBlocks(); return; }
-      if (e.target.closest('[data-more]')) { stock.shown += 60; fillBlocks(true); return; }
+      if (tile) { stock.view = tile.dataset.view; stock.lib = ''; stock.shown = 60; fillBlocks(false, e.detail === 0 ? '[data-back]' : ''); return; }
+      if (e.target.closest('[data-more]')) { more(e, stock); return; }
       const del = e.target.closest('[data-adel]');
       if (del) { E.P.assets = (E.P.assets || []).filter((a) => a.id !== del.dataset.adel); E.commit({ noThumb: true }); fillBlocks(true); return; }
       const ac = e.target.closest('[data-aid]');
@@ -203,6 +231,12 @@ WEMB2.panels = (function () {
       else if (v.indexOf('frame:') === 0) E.applyFrame(v.slice(6));
       else if (v.indexOf('basic:') === 0) E.addBasic(v.slice(6)); else E.addStock(v);
     });
+    function more(e, list) {
+      const count = body.querySelectorAll('#gsGrid .gs-card').length;
+      list.shown += 60;
+      fillBlocks(true);
+      if (e.detail === 0) body.querySelectorAll('#gsGrid .gs-card')[count]?.focus();
+    }
     fillBlocks();
   }
 
@@ -214,11 +248,12 @@ WEMB2.panels = (function () {
     return LY.GROUPS.map(([g, gn]) => `<div class="gs-fsub">${gn}</div>` + LY.PRESETS.filter((p) => p.group === g).map((p) => `<button class="gs-tile gs-ftile${cur && cur.key === p.key ? ' on' : ''}" draggable="true" data-sid="frame:${p.key}" title="${esc(p.name)} — 누르면 이 화면에 틀이 깔려요(빈 화면이면 기본 블록까지)">${LY.art(p.layout, 64, 36)}<span>${esc(p.short || p.name)}</span></button>`).join('')).join('');
   }
   /* ── 블록 교체 모드 — 캔버스에서 고른 블록(E.rep)을 쌓아 둔 자산으로 바꾼다. 같은 자리 · 같은 칸에 들어가고, 비율이 가까운 것부터 보인다 ── */
-  const rep = { tab: 'rec', lib: '', shown: 60 };
+  const rep = { tab: 'rec', lib: '', shown: 60, q: '' };   /* q — 아이콘 목록 찾기(블록 찾기 stock.q 와 따로: 블록을 찾던 말이 아이콘 목록을 비우지 않게) */
   function resetReplace(tab = 'rec') {
     rep.tab = tab;
     rep.lib = '';
     rep.shown = 60;
+    rep.q = '';
   }
   const NOT_SCENE = /팝업|목록|검색|편집|메타|열기|나의|조회|섹션|사이트맵|미니맵/;
   const SCENE_RE = /3d|장면|조감|평면|지도|도면|건물|외관|무대|맵|map|scene|배치도|계통도|현장/i;
@@ -283,13 +318,32 @@ WEMB2.panels = (function () {
   const tabsOf = (kind) => GROUP_TABS[groupOf(kind)].concat([['comp', '기본 부품']]);
   const cardHtml = (it, on, kk) => {
     const origin = it.origin || (it.lib && ST().LIB_NAMES[it.lib]);
-    return `<div class="gs-card c-${it.cat || 'basic'}${on ? ' on' : ''}" data-sid="${esc(it.id)}" title="${esc(it.name)}${it.sample ? ' — ' + esc(it.sample) : ''}${origin ? ' · ' + esc(origin) : ''}${kk ? ' · 이 칸에 넣으면 글자 ' + Math.round(kk * 100) + '%' : ''}">
-      <div class="gs-cthumb">${kk ? `<span class="gs-cwarn">글자 ${Math.round(kk * 100)}%</span>` : ''}</div><div class="gs-cname">${esc(it.name)}</div>${origin ? `<div class="gs-clib">${esc(origin)}</div>` : ''}</div>`;
+    return `<div class="gs-card c-${it.cat || 'basic'}${on ? ' on' : ''}" role="button" tabindex="0" data-sid="${esc(it.id)}" title="${esc(it.name)}${it.sample ? ' — ' + esc(it.sample) : ''}${origin ? ' · ' + esc(origin) : ''}${kk ? ' · 이 칸에 넣으면 글자 ' + Math.round(kk * 100) + '%' : ''}">
+      <div class="gs-cthumb" inert>${kk ? `<span class="gs-cwarn">글자 ${Math.round(kk * 100)}%</span>` : ''}</div><div class="gs-cname">${esc(it.name)}</div>${origin ? `<div class="gs-clib">${esc(origin)}</div>` : ''}</div>`;
   };
+  /* 아이콘 목록 — 아이콘을 누르면 왼쪽에 아이콘만(V1 원자 변경의 아이콘 분류처럼). 이 템플릿 아이콘 먼저, 고르면 그 자리 하나만 바뀐다 */
+  function fillIcons(body, keep) {
+    const d = E.iconList();
+    if (!d) { E.endReplace(); return; }
+    const ok = E.iconMatch(rep.q), q = rep.q.trim();
+    const mine = d.mine.filter(ok), rest = d.rest.filter(ok), n = mine.length + rest.length;
+    const prev = $('#gsGrid', body);
+    const top = keep && prev ? prev.scrollTop : 0;
+    const tile = (i) => `<button class="gs-ipt${i.src && i.src === d.cur ? ' on' : ''}" data-iconid="${esc(i.id)}" data-iconsrc="${esc(i.src)}" title="${esc(i.name)}" aria-label="${esc(i.name)}" aria-pressed="${!!i.src && i.src === d.cur}"><img src="${esc(i.thumb)}" alt="" loading="lazy" draggable="false"></button>`;
+    const grid = (l) => (l.length ? `<div class="gs-ipg">${l.map(tile).join('')}</div>` : '');
+    body.innerHTML = `<div class="gs-rephead" data-replace-scope="icon"><b>아이콘 <em>${n}개</em></b><button class="gs-btn sm" data-repx title="교체 끝내기 (Esc)">끝내기</button></div>
+      <p class="gs-bknote">고르면 이 아이콘 하나만 같은 자리 · 같은 크기로 바뀌어요.${mine.length && !q ? ' 이 템플릿 아이콘부터 보여요.' : ''}</p>
+      ${d.edited ? '<button class="gs-btn sm gs-ipreset" data-iconreset>↺ 원래 아이콘으로</button>' : ''}
+      <div class="gs-ipl gs-ipleft${d.light ? ' light' : ''}" id="gsGrid">${q ? grid(mine.concat(rest)) : (mine.length ? '<h4>이 템플릿 아이콘</h4>' + grid(mine) + (rest.length ? '<h4>다른 템플릿 아이콘</h4>' : '') : '') + grid(rest)}${n ? '' : '<p class="gs-empty">찾는 아이콘이 없어요. 다른 낱말로 찾아보세요.</p>'}</div>`;
+    const g = $('#gsGrid', body);
+    if (keep) g.scrollTop = top;
+    else if (!mine.length) { const on = g.querySelector('.gs-ipt.on'); if (on) on.scrollIntoView({ block: 'center' }); }
+  }
   function fillScope(body, keep) {
     const scope = E.repScope, panel = scope.kind === 'panel';
+    if (scope.kind === 'icon') return fillIcons(body, keep);
     if (panel) panelDesignKey = WEMB2.panelSkin.designContext(E).key;
-    const all = panel ? WEMB2.panelSkin.designs(E, rep.lib) : WEMB2.molecules.content.candidates(scope.role);
+    const all = panel ? WEMB2.panelSkin.designs(E, rep.lib) : WEMB2.molecules.content.candidates(scope.role, scope);
     const q = stock.q.trim(), found = q ? new Set(ST().search(q, {}).map((it) => it.id)) : null;
     const terms = q.toLowerCase().split(/\s+/);
     const matched = !found ? all : panel ? all.filter((it) => {
@@ -300,12 +354,17 @@ WEMB2.panels = (function () {
     const libs = ST().libs().filter((l) => (panel ? all : matched).some((it) => inLib(it, l.key)));
     const list = rep.lib ? matched.filter((it) => inLib(it, rep.lib)) : matched;
     const prev = $('#gsGrid', body)?.scrollTop || 0;
-    const shown = list.slice(0, rep.shown), count = E.scopeTargets().length;
-    const name = panel ? '패널 디자인' : (ST().ROLE_NAMES[scope.role] || KIND_NAME[scope.role] || '콘텐츠') + ' 분자';
-    body.innerHTML = `<div class="gs-rephead" data-replace-scope="${scope.kind}"><b>${esc(name)} <em>${panel ? list.length + '종' : count + '개'}</em></b><button class="gs-btn sm" data-repx title="교체 끝내기 (Esc)">끝내기</button></div>
-      <p class="gs-bknote">${panel ? `후보를 고르면 이 화면의 패널 ${count}개에 같은 디자인을 적용해요.` : '후보를 고르면 이 화면의 같은 종류 콘텐츠에 적용해요.'}</p>
+    const shown = list.slice(0, rep.shown), targets = E.scopeTargets(), count = targets.length;
+    const refs = targets.map(({ it, nid }) => panel ? (nid ? it.panelStyles?.[nid] : it.panelStyle)?.ref : it.molecules?.[nid]?.ref);
+    const applied = refs[0] && refs.every((ref) => ref === refs[0]) ? refs[0] : null;
+    const name = panel ? '패널 디자인' : scope.role === 'header' ? '헤더' : (ST().ROLE_NAMES[scope.role] || KIND_NAME[scope.role] || '콘텐츠') + ' 분자';
+    const same = panel ? 0 : WEMB2.molecules.content.targets(E, Object.assign({}, scope, { one: false })).length;
+    const seg = panel ? '' : `<div class="gs-repseg" role="group" aria-label="바꿀 범위"><button data-repone="1" class="${scope.one ? 'on' : ''}" aria-pressed="${!!scope.one}">이것만</button><button data-repone="0" class="${scope.one ? '' : 'on'}" aria-pressed="${!scope.one}">같은 종류 모두 <small>${same}</small></button></div>`;
+    const near = (it, i) => !panel && it.cat === 'molecule' && it.role !== scope.role && (i === 0 || shown[i - 1].role === scope.role) ? '<p class="gs-bksub">비슷한 종류</p>' : '';
+    body.innerHTML = `<div class="gs-rephead" data-replace-scope="${scope.kind}"><b>${esc(name)} <em>${list.length + '종'}</em></b><button class="gs-btn sm" data-repx title="교체 끝내기 (Esc)">끝내기</button></div>
+      ${seg}<p class="gs-bknote">${panel ? `후보를 고르면 이 화면의 패널 ${count}개에 같은 디자인을 적용해요.` : scope.one ? (scope.role === 'header' ? '고르면 이 헤더가' : '고르면 이 분자 하나가') + ' 같은 자리 · 같은 크기로 바뀌어요. 같은 자리에 맞는 비율 · 같은 템플릿 것부터 보여요.' : `고르면 이 화면의 같은 종류 ${count}개에 함께 적용해요.`}</p>
       ${libs.length ? `<select class="gs-select" id="gsRepLib" aria-label="템플릿으로 거르기"><option value="">모든 템플릿</option>${libs.map((l) => `<option value="${l.key}"${rep.lib === l.key ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select>` : ''}
-      <div class="gs-grid" id="gsGrid">${shown.map((it) => cardHtml(it, panel ? it.sources.some((source) => source.id === scope.applied) : scope.applied === it.id, 0)).join('')}
+      <div class="gs-grid" id="gsGrid">${shown.map((it, i) => near(it, i) + cardHtml(it, panel ? it.sources.some((source) => source.id === applied) : applied === it.id, 0)).join('')}
       ${list.length > shown.length ? `<button class="gs-more" data-repmore>더 보기 (${list.length - shown.length}개 남음)</button>` : ''}
       ${!list.length ? '<p class="gs-empty">조건에 맞는 후보가 없어요.</p>' : ''}</div>`;
     const grid = $('#gsGrid', body);
@@ -313,9 +372,7 @@ WEMB2.panels = (function () {
     grid.querySelectorAll('[data-sid]').forEach((card, i) => {
       const c = shown[i];
       if (panel) card.dataset.panelDesign = c.sources[0].id;
-      card.tabIndex = 0;
-      card.setAttribute('role', 'button');
-      card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); card.click(); } });
+      card.setAttribute('aria-pressed', String(card.classList.contains('on')));
       if (!c.chartType) { io.observe(card); return; }
       const chart = { type: c.chartType, labels: ['1', '2', '3', '4'], series: [{ values: [24, 48, 37, 66] }], legend: false };
       card.querySelector('.gs-cthumb').innerHTML = '<div class="gs-cart">' + WEMB2.charts.svg(chart, 98, 62, E.P.theme) + '</div>';
@@ -335,7 +392,7 @@ WEMB2.panels = (function () {
     const sc = prev ? prev.scrollTop : 0;
     let grid = '', total = 0, libs = [];
     if (rep.tab === 'comp') {
-      grid = WEMB2.comps.KINDS.filter(([k]) => GROUP_COMPS[grp].includes(k)).map(([k, n, ic]) => `<div class="gs-card c-comp${t.t === 'comp' && t.kind === k ? ' on' : ''}" data-sid="comp:${k}" title="${esc(n)} — V2 기본 부품"><div class="gs-cthumb"><div class="gs-cart">${BK_SVG(BK_ICON[ic] || BK_ICON.more)}</div></div><div class="gs-cname">${esc(n)}</div><div class="gs-clib">기본 부품</div></div>`).join('');
+      grid = WEMB2.comps.KINDS.filter(([k]) => GROUP_COMPS[grp].includes(k)).map(([k, n, ic]) => `<div class="gs-card c-comp${t.t === 'comp' && t.kind === k ? ' on' : ''}" role="button" tabindex="0" data-sid="comp:${k}" title="${esc(n)} — V2 기본 부품"><div class="gs-cthumb" inert><div class="gs-cart">${BK_SVG(BK_ICON[ic] || BK_ICON.more)}</div></div><div class="gs-cname">${esc(n)}</div><div class="gs-clib">기본 부품</div></div>`).join('');
     } else {
       const f = rep.tab === 'screen' ? (i) => i.cat === 'screen' && !/로그인/.test(i.name) : REC[rep.tab.slice(2)] || REC.panel;
       let list = (q ? ST().search(q, {}) : ST().ITEMS).filter((i) => i.cat !== 'icon' && f(i));
@@ -408,19 +465,30 @@ WEMB2.panels = (function () {
       if (!tiles) return '';
       const as = g.basic && E.P ? E.P.assets || [] : [];
       const mine = as.length && !bkClosed[g.key] ? `<div class="gs-myimg"><h6>내 그림 <small>${as.length}</small> — 누르거나 끌어 놓기</h6><div class="gs-agrid">${as.map((a) => `<div class="gs-acard" draggable="true" data-aid="${a.id}" title="${esc(a.name || '')}"><img src="${esc(a.src)}" alt="" draggable="false"><button data-adel="${a.id}" title="지우기">✕</button></div>`).join('')}</div></div>` : '';
-      return `<section class="gs-bkg${bkClosed[g.key] ? ' closed' : ''}"><button class="gs-bkgh" data-bkg="${g.key}">${g.name}<span class="gs-car${bkClosed[g.key] ? '' : ' on'}">⌃</span></button>
+      return `<section class="gs-bkg${bkClosed[g.key] ? ' closed' : ''}"><button class="gs-bkgh" data-bkg="${g.key}" aria-expanded="${!bkClosed[g.key]}">${g.name}<span class="gs-car${bkClosed[g.key] ? '' : ' on'}" aria-hidden="true">⌃</span></button>
         <div class="gs-tiles${g.frame ? ' fr' : ''}${g.feat ? ' feat' : ''}"${bkClosed[g.key] ? ' hidden' : ''}>${tiles}</div>${mine}${g.frame && !bkClosed[g.key] ? frameSet() : ''}</section>`;
     }).join('');
   }
-  function fillBlocks(keep) {
+  function fillBlocks(keep, focus) {
     const body = $('#gsBkBody', left);
     if (!body) return;
-    $('#gsQ', left).placeholder = E.repScope?.kind === 'panel' ? '패널 디자인 검색 (남색, 둥근, 유리)' : '찾기 — 예: 알람, 가동률, 전력 추이, 설비 목록';
-    if (E.repScope) return fillScope(body, keep);
-    if (E.rep) return fillReplace(keep);
+    const active = document.activeElement;
+    if (!focus && body.contains(active)) {
+      if (active.matches('.gs-card[data-sid]')) focus = '.gs-card[data-sid="' + CSS.escape(active.dataset.sid) + '"]';
+      if (active.matches('select[id]')) focus = '#' + CSS.escape(active.id);
+    }
+    const restoreFocus = () => { if (focus) $(focus, body)?.focus({ preventScroll: !!keep }); };
+    const search = $('#gsQ', left), panel = E.repScope?.kind === 'panel', icon = E.repScope?.kind === 'icon';
+    search.setAttribute('aria-label', icon ? '아이콘 검색' : panel ? '패널 디자인 검색' : '블록 검색');
+    search.placeholder = icon ? '아이콘 찾기 — 예: 알람, 전력, 사용자' : panel ? '패널 디자인 검색 (남색, 둥근, 유리)' : '찾기 — 예: 알람, 가동률, 전력 추이, 설비 목록';
+    /* 아이콘 목록과 블록 목록은 찾는 말이 따로 — 바뀔 때만 칸 글자를 맞춘다(치는 중에는 건드리지 않음) */
+    const want = icon ? rep.q : stock.q;
+    if (search.value !== want && document.activeElement !== search) search.value = want;
+    if (E.repScope) { fillScope(body, keep); restoreFocus(); return; }
+    if (E.rep) { fillReplace(keep); restoreFocus(); return; }
     const q = stock.q.trim();
     const V = !q && stock.view ? bkView(stock.view) : null;
-    if (!q && !V) { body.innerHTML = '<div class="gs-tilewrap">' + tilesHtml() + '</div>'; return; }
+    if (!q && !V) { body.innerHTML = '<div class="gs-tilewrap">' + tilesHtml() + '</div>'; restoreFocus(); return; }
     const prev = $('#gsGrid', left);
     const sc = prev ? prev.scrollTop : 0;
     const all = q ? rankFound(ST().search(q, {})) : V.feat ? WEMB2.meaning.featured(V.feat, domNow()) : ST().search('', V.opt);
@@ -429,13 +497,13 @@ WEMB2.panels = (function () {
     let list = stock.lib && V ? all.filter((i) => i.lib === stock.lib) : all;
     const total = list.length;
     list = list.slice(0, stock.shown);
-    const card = (it) => `<div class="gs-card c-${it.cat || 'basic'}" draggable="true" data-sid="${esc(it.id)}" title="${esc(it.name)}${it.sample ? ' — ' + esc(it.sample) : ''}${it.lib ? ' · ' + esc(ST().LIB_NAMES[it.lib]) : ''}">
-      <div class="gs-cthumb">${it.art ? '<div class="gs-cart">' + it.art + '</div>' : ''}</div><div class="gs-cname">${esc(it.name)}</div>${it.lib ? `<div class="gs-clib">${esc(ST().LIB_NAMES[it.lib])}</div>` : ''}</div>`;
+    const card = (it) => `<div class="gs-card c-${it.cat || 'basic'}" role="button" tabindex="0" draggable="true" data-sid="${esc(it.id)}" title="${esc(it.name)}${it.sample ? ' — ' + esc(it.sample) : ''}${it.lib ? ' · ' + esc(ST().LIB_NAMES[it.lib]) : ''}">
+      <div class="gs-cthumb" inert>${it.art ? '<div class="gs-cart">' + it.art + '</div>' : ''}</div><div class="gs-cname">${esc(it.name)}</div>${it.lib ? `<div class="gs-clib">${esc(ST().LIB_NAMES[it.lib])}</div>` : ''}</div>`;
     body.innerHTML = (V
       ? `<div class="gs-bkhead"><button class="gs-ib sm" data-back title="블록 목록으로">‹</button>${BK_SVG(BK_ICON[V.ic] || BK_ICON.more)}<b>${esc(V.title)}</b><i>${all.length}</i></div>
         ${V.feat ? '<p class="gs-bknote">통째로 놓기 좋은 블록만 템플릿마다 골라 두었어요' + (domNow() ? ' — ' + WEMB2.meaning.DOM_NAME[domNow()] + ' 업종' : '') + '. 칸에 끌어 놓거나 누르세요. 더 많은 블록은 아래 전체 라이브러리에.</p>' : ''}
         ${V.mol ? '<p class="gs-bknote">템플릿에서 뽑은 작은 블록이에요 — 끌어 놓거나 누르면 캔버스에 놓이고, 안쪽 글자 · 요소를 바로 고칠 수 있어요.</p>' : ''}
-        ${libs.length > 1 ? `<select class="gs-select" id="gsLib"><option value="">모든 템플릿 (${all.length})</option>${libs.map((l) => `<option value="${l.key}"${l.key === stock.lib ? ' selected' : ''}>${esc(l.name)} (${l.n})</option>`).join('')}</select>` : ''}`
+        ${libs.length > 1 ? `<select class="gs-select" id="gsLib" aria-label="템플릿으로 거르기"><option value="">모든 템플릿 (${all.length})</option>${libs.map((l) => `<option value="${l.key}"${l.key === stock.lib ? ' selected' : ''}>${esc(l.name)} (${l.n})</option>`).join('')}</select>` : ''}`
       : `<div class="gs-bkhead"><b>검색 결과</b><i>${total + basic.length}</i></div>`) +
       `<div class="gs-grid" id="gsGrid">${basic.map(card).join('') + list.map(card).join('') +
       (total > list.length ? `<button class="gs-more" data-more>더 보기 (${total - list.length}개 남음)</button>` : '') +
@@ -443,6 +511,7 @@ WEMB2.panels = (function () {
     const grid = $('#gsGrid', left);
     grid.scrollTop = keep ? sc : 0;
     grid.querySelectorAll('.gs-card').forEach((c) => { if (!c.dataset.sid.startsWith('basic:')) io.observe(c); });
+    restoreFocus();
   }
   function drawCard(c) {
     if (c.__drawn) return;
@@ -520,7 +589,10 @@ WEMB2.panels = (function () {
   /* 레이어 트리 — 항목(위가 앞) → 템플릿 안쪽 노드(data-node-id). 안쪽은 펼칠 때만 읽는다 */
   function kids(el) {
     const out = [];
-    for (const c of el.children) { if (c.hasAttribute('data-node-id')) out.push(c); else out.push(...kids(c)); }
+    for (const c of el.children) {
+      if (c.classList.contains('v2-molecule-original')) continue;
+      if (c.hasAttribute('data-node-id')) out.push(c); else out.push(...kids(c));
+    }
     return out;
   }
   /* 레이어 트리 — Body(화면) → 블록 → 템플릿 안쪽 요소(data-node-id). GrapesJS 처럼 처음부터 두 단계까지 펼쳐 둔다.
@@ -936,7 +1008,7 @@ WEMB2.panels = (function () {
     if (msgs.length > 80) msgs.splice(0, msgs.length - 80);
     aiBusy = false;
     aiFo++;
-    WEMB2.store.save(P);
+    if (E.P === P) E.flushSave(); else WEMB2.store.save(P);
     if (E.P === P && leftPanel === 'ai' && !$('#gsLeft', root).hidden) { renderAI(); const q = $('#gsAiQ', left); if (q) q.focus(); }
     return out;
   }

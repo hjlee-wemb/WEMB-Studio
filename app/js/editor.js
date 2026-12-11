@@ -201,8 +201,9 @@ WEMB2.editor = (function () {
   E.notify = notify;
 
   /* ── 기록 · 저장 ── */
-  let hist = [], hpos = -1, saveT = 0, thumbT = 0;
+  let hist = [], hpos = -1, saveT = 0, thumbT = 0, savedProject = '';
   const snap = () => JSON.stringify({ pages: E.P.pages, name: E.P.name, theme: E.P.theme, size: E.P.size, globals: E.P.globals, assets: E.P.assets });
+  const projectState = ({ updatedAt, ...data }) => JSON.stringify(data);
   function commit(opts) {
     tidyGroups();
     const v = snap();
@@ -239,16 +240,33 @@ WEMB2.editor = (function () {
       if (byId(E.rep)) E.repDirty = true;
       else endReplace();
     }
+    if (E.repScope) {
+      if (E.repScope.page !== E.page.id || !byId(E.repScope.id)) endReplace();
+      else { E.repScope = { ...E.repScope, pending: false }; E.repDirty = true; }
+    }
     applyGlobals(); fit(); draw(); scheduleSave(); notify('thumb');
   }
   E.undo = () => travel(-1);
   E.redo = () => travel(1);
   function scheduleSave() {
-    E.saved = '저장 중…';
     clearTimeout(saveT);
-    saveT = setTimeout(() => { if (WEMB2.store.save(E.P)) { E.saved = '저장됨'; notify('saved'); } }, 350);
+    const project = E.P;
+    if (projectState(project) === savedProject) { E.saved = '저장됨'; return; }
+    E.saved = '저장 중…';
+    saveT = setTimeout(() => { if (E.P === project) flushSave(); }, 350);
   }
-  E.saveNow = () => { clearTimeout(saveT); WEMB2.store.save(E.P); E.saved = '저장됨'; notify('saved'); WEMB2.toast('저장했어요'); };
+  function flushSave(quiet = false) {
+    clearTimeout(saveT);
+    if (!E.P) return true;
+    const state = projectState(E.P);
+    const ok = state === savedProject || WEMB2.store.save(E.P, quiet);
+    if (ok) savedProject = state;
+    E.saved = ok ? '저장됨' : '저장 실패';
+    notify('saved');
+    return ok;
+  }
+  E.flushSave = flushSave;
+  E.saveNow = () => { if (flushSave()) WEMB2.toast('저장했어요'); };
   function applyGlobals() {
     WEMB2.brand.set(E.P.globals && E.P.globals.brand);
     WEMB2.tint.apply(E.P.globals);
@@ -266,12 +284,30 @@ WEMB2.editor = (function () {
   /* ── 열기 · 닫기 ── */
   let els = {};
   let root = null;
+  let wrapResize = null;
+  const narrowScreen = matchMedia('(max-width: 980px)');
+  E.narrowEditor = () => narrowScreen.matches;
+  function narrowInspector(on) {
+    if (!root || !E.narrowEditor()) return false;
+    const right = $('#gsRight', root), toggle = $('#gsInspectorToggle', root);
+    if (on) WEMB2.panels.setLeft(null);
+    const changed = right.classList.contains('is-open') !== on;
+    right.classList.toggle('is-open', on);
+    toggle.classList.toggle('on', on);
+    toggle.setAttribute('aria-expanded', String(on));
+    if (changed) requestAnimationFrame(fit);
+    return changed;
+  }
+  E.closeNarrowInspector = () => narrowInspector(false);
   function open(container, project, pageIndex) {
     E.P = project;
     E.pi = clamp(pageIndex || 0, 0, project.pages.length - 1);
     E.sel = []; E.inner = null; E.nid = null; E.rep = null; E.repScope = null; E.repDirty = false; E.pinMode = false; zoom = null; E.dev = 'desktop'; E.view = null;
     placementDrag = null;
     hist = []; hpos = -1; E.saved = '저장됨';
+    const fixTheme = !project.themeFix;
+    if (fixTheme) project.themeFix = 1;
+    savedProject = projectState(project);
     container.innerHTML = template();
     root = container.firstElementChild;
     E.root = root;
@@ -282,20 +318,19 @@ WEMB2.editor = (function () {
     };
     E.els = els;
     /* 예전 프로젝트 — 다크 프로젝트에 깔린 '기본이 라이트인' 블록을 한 번 라이트로 바로잡는다(themeFix 표시 후엔 사람이 고른 대로) */
-    if (!project.themeFix) {
-      project.themeFix = 1;
+    if (fixTheme) {
       project.pages.forEach((pg) => pg.items.forEach((i) => {
         const s = i.t === 'stock' && WEMB2.stock.get(i.ref);
         if (s && !i.theme && !i.paletteLib && s.defTheme === 'light' && project.theme !== 'light') i.theme = 'light';
       }));
-      WEMB2.store.save(project);
     }
     bindCanvas(); bindKeys(); bindToolbar();
     applyGlobals();
     if (relayOld()) WEMB2.toast('이 화면을 새 배치 규칙으로 다시 앉혔어요');
     commit({ noThumb: true });
     WEMB2.panels.mount(E, root);
-    new ResizeObserver(fit).observe(els.wrap);
+    wrapResize = new ResizeObserver(fit);
+    wrapResize.observe(els.wrap);
     fit(); draw();
     notify('open');
     /* 시작 화면의 '고객 요구로 시작'으로 만든 프로젝트 — 열자마자 답대로 짠다 */
@@ -304,13 +339,19 @@ WEMB2.editor = (function () {
       WEMB2.brief.build(E, E.page.brief, { unified: true });
     }
     /* 시작 화면의 'AI 어시스턴트로 시작' — 열자마자 AI 패널 */
-    if (E.P.openAI) { delete E.P.openAI; askBrief(); }
+    if (E.P.openAI) { delete E.P.openAI; askBrief(); scheduleSave(); }
     if (WEMB2.guide) WEMB2.guide.auto(E);
   }
-  function close() {
+  function close(discard = false) {
+    if (!discard && !flushSave()) return false;
     clearTimeout(saveT);
-    if (E.P) WEMB2.store.save(E.P);
+    clearTimeout(thumbT);
+    clearTimeout(onKey.t);
+    cancelAnimationFrame(notifyT);
+    wrapResize?.disconnect(); wrapResize = null;
+    subs.length = 0;
     E.P = null; root = null;
+    return true;
   }
   E.open = open; E.close = close;
 
@@ -320,7 +361,7 @@ WEMB2.editor = (function () {
   <header class="gs-top">
     <a class="gs-logo" href="#/projects" title="워크스테이션"><svg viewBox="0 0 64 64" width="24" height="24"><path d="M20.8 39.6a5.5 5.5 0 1 0 10.2 4.1l7.8-19.5a5.5 5.5 0 1 0-10.2-4.1z" fill="#3F64A8"/><path d="M37.2 39.6a5.5 5.5 0 1 0 10.2 4.1l7.8-19.5a5.5 5.5 0 1 0-10.2-4.1z" fill="#F16043"/><path d="M20.2 43.8a5.5 5.5 0 1 0 10.2-4.1l-7.8-19.5a5.5 5.5 0 1 0-10.2 4.1z" fill="#6BC382"/><path d="M36.6 43.8a5.5 5.5 0 1 0 10.2-4.1L39 20.2a5.5 5.5 0 1 0-10.2 4.1z" fill="#F4C559"/></svg><b>WEMB Studio</b><i>V2</i></a>
     <input class="gs-pname" id="gsName" maxlength="80" aria-label="프로젝트 이름">
-    <span class="gs-saved" id="gsSaved"></span>
+    <span class="gs-saved" id="gsSaved" role="status"></span>
     <span class="gs-sp"></span>
     <button class="gs-btn primary" id="gsShowCode">${I.code}코드 보기</button>
     <button class="gs-ib" id="gsMode" title="캔버스 다크 · 라이트">${I.sun}</button>
@@ -335,6 +376,7 @@ WEMB2.editor = (function () {
       <button data-panel="styles" title="글로벌 스타일 — 색 · 테마 · 글꼴">${I.styles}</button>
       <button data-panel="scenario" title="시나리오 — 미리보기의 실시간 데이터 연출(정상 · 주의 · 경보 · 장애)">${I.pulse}</button>
       <button data-panel="feedback" title="피드백">${I.chat}<em id="gsFbBadge"></em></button>
+      <button id="gsInspectorToggle" title="스타일 · 속성" aria-label="스타일 및 속성" aria-controls="gsRight" aria-expanded="false">${I.styles}</button>
     </nav>
     <aside class="gs-left" id="gsLeft"><div class="gs-lhead"><b id="gsLeftTitle"></b><button class="gs-ib sm" id="gsLeftClose" title="닫기">${I.close}</button></div><div class="gs-lbody" id="gsLeftBody"></div></aside>
     <main class="gs-center">
@@ -344,7 +386,7 @@ WEMB2.editor = (function () {
         <div class="gs-seg dev" id="gsDev"><button data-dev="desktop" title="기본 — 원래 배치 1920 × 1080">${I.desktop}</button><button data-dev="wide" title="와이드 — 2560 × 1080 에 맞춰 늘이기">${I.wide}</button></div>
         <span class="gs-devlabel" id="gsDevLabel"></span>
         ${tb('gsOutline', 'outline', '윤곽선 보기 — 모든 레이어에 점선')}${tb('gsPinBtn', 'chat', '피드백 핀 (C)')}${tb('gsPreview', 'eye', '미리보기 · 발표 (F5)')}${tb('gsFull', 'full', '전체 화면')}${tb('gsCode', 'code', '코드 보기')}${tb('gsExport', 'down', '내보내기')}${tb('gsClear', 'trash', '이 화면 비우기')}${tb('gsSave', 'save', '저장 (Ctrl+S)')}${tb('gsUndo', 'undo', '되돌리기 (Ctrl+Z)')}${tb('gsRedo', 'redo', '다시 하기 (Ctrl+Y)')}
-        <div class="gs-pop" id="gsExpPop" hidden><button data-ex="html">HTML 파일 (이 화면)</button><button data-ex="png">PNG 그림 (이 화면)</button><button data-ex="md">피드백 정리 (.md)</button><button data-ex="file">프로젝트 파일 (.wemb2.json)</button></div>
+        <div class="gs-pop" id="gsExpPop" hidden><button data-ex="fig">Figma 파일 (.fig · 이 화면)</button><button data-ex="figall">Figma 파일 (.fig · 모든 화면)</button><button data-ex="html">HTML 파일 (이 화면)</button><button data-ex="png">PNG 그림 (이 화면)</button><button data-ex="md">피드백 정리 (.md)</button><button data-ex="file">프로젝트 파일 (.wemb2.json)</button></div>
       </div>
       <div class="gs-canvas" id="gsWrap">
         <div class="gs-zsize" id="gsZsize"></div>
@@ -354,7 +396,7 @@ WEMB2.editor = (function () {
           <div class="gs-drop-target" id="gsDropTarget" hidden><span></span></div>
           <div class="gs-hover" id="gsHover" hidden><span></span></div>
           <div class="gs-sel" id="gsSel" hidden><span class="gs-badge"></span>${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((h) => `<i data-h="${h}"></i>`).join('')}</div>
-          <div class="gs-ctb" id="gsCtb" hidden><button data-c="up" title="상위 요소">${I.up}</button><button data-c="swap" title="다른 디자인으로 바꾸기 — 같은 자리 · 같은 크기로">${I.swap}</button><button data-c="icon" title="아이콘 바꾸기">${I.icons}</button><button data-c="move" title="끌어서 옮기기">${I.move}</button><button data-c="dup" title="복제 (Ctrl+D)">${I.copy}</button><button data-c="del" title="삭제 (Delete)">${I.trash}</button><button data-c="more" title="더 보기">${I.dots}</button></div>
+          <div class="gs-ctb" id="gsCtb" hidden><button data-c="up" title="상위 요소">${I.up}</button><button data-c="swap" title="바꾸기 — 블록이면 다른 블록, 분자면 같은 종류 분자, 같은 자리 · 같은 크기로">${I.swap}</button><button data-c="icon" title="아이콘 바꾸기">${I.icons}</button><button data-c="move" title="끌어서 옮기기">${I.move}</button><button data-c="dup" title="복제 (Ctrl+D)">${I.copy}</button><button data-c="del" title="삭제 (Delete)">${I.trash}</button><button data-c="more" title="더 보기">${I.dots}</button></div>
           <i class="gs-guide v" id="gsGv" hidden></i><i class="gs-guide h" id="gsGh" hidden></i>
           <div class="gs-marq" id="gsMarq" hidden></div>
           <div class="gs-pins" id="gsPins"></div>
@@ -368,7 +410,6 @@ WEMB2.editor = (function () {
     <aside class="gs-right" id="gsRight"></aside>
   </div>
   <div class="gs-ctxmenu" id="gsMore" role="menu" hidden></div>
-  <div class="gs-iconpick" id="gsIconPick" role="dialog" aria-label="아이콘 바꾸기" hidden></div>
 </div>`;
   }
 
@@ -438,8 +479,9 @@ WEMB2.editor = (function () {
     const h = els.hint;
     const devHint = E.dev === 'wide' ? '와이드 보기 — 화면 폭에 맞춰 늘렸어요. 여기서 옮기거나 바꾼 위치 · 스타일 · 숨김은 와이드에만 적용돼요(글자는 공통)' : '';
     const t = E.pinMode ? '피드백 모드 — 캔버스를 누르면 그 자리에 메모 핀이 꽂혀요 · Esc 로 끝내기'
-      : E.repScope?.kind === 'panel' ? '패널 디자인 — 왼쪽 후보를 고르면 이 화면의 패널에 적용돼요 · Esc 끝내기'
-      : E.repScope?.kind === 'molecule' ? '콘텐츠 분자 — 왼쪽 후보를 고르면 이 화면의 같은 종류에 적용돼요 · Esc 끝내기'
+      : E.repScope?.kind === 'icon' ? '아이콘 — 왼쪽 목록에서 고르면 이 아이콘만 같은 자리 · 같은 크기로 바뀌어요 · ↑ 상위 요소로 올라가면 분자 · Esc 끝내기'
+      : E.repScope?.kind === 'panel' ?'패널 디자인 — 왼쪽 후보를 고르면 이 화면의 패널에 적용돼요 · Esc 끝내기'
+      : E.repScope?.kind === 'molecule' ? (E.repScope.one ? '분자 — 왼쪽 후보를 고르면 이 분자가 같은 자리 · 같은 크기로 바뀌어요 · 안쪽을 다시 누르면 글자 · 아이콘 · Esc 끝내기' : '분자 — 왼쪽 후보를 고르면 이 화면의 같은 종류에 모두 적용돼요 · Esc 끝내기')
       : E.rep ? '바꾸기 — 왼쪽에서 디자인을 고르면 같은 자리 · 같은 크기로 바로 바뀌어요 · 캔버스에서 다른 블록을 누르면 그 블록을 바꿔요 · Esc 끝내기'
       : E.inner ? '요소 선택 — 끌어서 옮기기 · 손잡이로 크기 · 오른쪽 Styles 로 세부 조절 · 두 번 눌러 글자 · Delete 숨기기 · Esc 상위 요소'
       : selGroup() ? '그룹 — 끌면 같이 옮겨져요 · 다시 누를 때마다 한 단계 안으로 · Ctrl+누르기는 바로 요소 · Esc 바깥 그룹 · 그룹끼리 Ctrl+G 로 또 묶기 · 풀기 Ctrl+Shift+G'
@@ -490,7 +532,7 @@ WEMB2.editor = (function () {
       }
     }
     hint();
-    if (!b) { s.hidden = true; ctb.hidden = true; closeMore(); closeIcons(); return; }
+    if (!b) { s.hidden = true; ctb.hidden = true; closeMore(); return; }
     place(s, b);
     s.className = 'gs-sel ' + kind;
     s.querySelector('.gs-badge').textContent = label;
@@ -500,8 +542,7 @@ WEMB2.editor = (function () {
     ctb.classList.toggle('node', !!E.inner);
     const ic = iconTarget();
     ctb.classList.toggle('icon', !!ic);
-    if (!ic || (iconPick.t && (ic.it.id !== iconPick.t.it.id || ic.nid !== iconPick.t.nid))) closeIcons();
-    else if (iconPick.t) iconPick.t = ic;
+    ctb.querySelector('[data-c="icon"]').classList.toggle('on', E.repScope?.kind === 'icon');
     ctb.classList.toggle('multi', !E.inner && selItems().length > 1);
     ctb.style.left = b.x + b.w + 'px';
     ctb.style.top = (b.y < 40 / scale ? b.y + b.h : b.y) + 'px';
@@ -686,6 +727,9 @@ WEMB2.editor = (function () {
      칸 안 크기 · 위치는 layout.flowPage(흐름 배치) */
   const tplBgOf = () => E.items.find((i) => i.t === 'stock' && i.lock && /^scr:/.test(i.ref) && i.edits && i.edits.hide && i.edits.hide.length);
   const isHeaderBlock = (i) => /^hdr:/.test(i.ref || '') || (i.t === 'comp' && i.kind === 'header') || i.pk === 'header';
+  /* 칸 블록 — 블록 통째로 바꾸는 자리(헤더 · 왼쪽 메뉴). 왼쪽 메뉴는 패널 디자인이 없는 것만(있으면 판 누르기 = 패널 디자인 그대로) */
+  const slotKind = (i, panel) => isHeaderBlock(i) || i.slot === 'header' ? 'header'
+    : !panel && (i.pk === 'nav' || i.slot === 'side' || (i.t === 'comp' && i.kind === 'nav')) ? 'nav' : null;
   const oBox = (i) => i.o || [i.x, i.y, i.w, i.h];
   const isWideBottom = (i) => { const o = oBox(i); return o[2] >= 860 && o[1] + o[3] / 2 > 600; };
   /* 배치 규칙 판(FV) — 열 채우기 · KPI 줄 · 숨김 규칙이 바뀌면 올린다. 옛 판으로 앉힌 페이지는 열 때 다시 앉힌다(relayOld) */
@@ -1035,12 +1079,24 @@ WEMB2.editor = (function () {
     if (current?.kind === kind && current.id === target.it.id && current.nid === nid && current.page === E.page.id) { current.selectionNid = selectionNid; return; }
     E.rep = null;
     E.repScope = { kind, id: target.it.id, nid, selectionNid, page: E.page.id, role: target.role, family: target.family };
+    /* 분자는 블록 교체처럼 고른 하나만이 기본('같은 종류 모두'로 넓힐 수 있다). 후보는 고른 자리의 비율 · 템플릿에 가까운 것부터 */
+    if (kind === 'molecule') {
+      Object.assign(E.repScope, { one: true, w: target.el ? target.el.offsetWidth : 0, h: target.el ? target.el.offsetHeight : 0,
+        lib: (target.it.t === 'stock' && (ST().get(target.it.ref) || {}).lib) || target.it.paletteLib || '' });
+    }
     E.repDirty = true;
     WEMB2.panels.resetReplace();
   }
   function scopeTargets() {
     const scope = E.repScope;
     if (!scope || scope.page !== E.page.id) return [];
+    if (scope.kind === 'icon') {
+      const it = byId(scope.id);
+      if (!it) return [];
+      if (scope.block) return [{ it }];
+      const el = els.board.querySelector('.v2-item[data-id="' + it.id + '"] ' + R().sel(scope.nid));
+      return el ? [{ it, nid: scope.nid, el }] : [];
+    }
     return scope.kind === 'panel' ? WEMB2.panelSkin.entries(E) : WEMB2.molecules.content.targets(E, scope);
   }
   async function applyReplaceScope(sid) {
@@ -1051,7 +1107,6 @@ WEMB2.editor = (function () {
     try {
       const count = scope.kind === 'panel' ? await WEMB2.panelSkin.apply(E, sid, isCurrent) : await WEMB2.molecules.content.apply(E, scope, sid, isCurrent);
       if (count && isCurrent()) {
-        scope.applied = sid;
         E.repDirty = true;
         notify('replace');
         WEMB2.toast(scope.kind === 'panel' ? '패널 ' + count + '개의 디자인을 바꿨어요' : '콘텐츠 분자 ' + count + '개를 바꿨어요');
@@ -1064,10 +1119,21 @@ WEMB2.editor = (function () {
   function replaceSelection(it = byId(E.inner) || selItems()[0]) {
     if (!it) return;
     const node = E.inner ? innerEl() : null;
-    const mol = node && WEMB2.molecules.content.locate(E, it, node);
+    /* 블록 통째를 고른 채 ⇄ = 블록 교체(같은 자리 · 같은 크기로 다른 블록). 예전엔 패널 블록이면 패널 디자인만 열려 블록을 바꿀 수 없었다.
+       패널 디자인은 패널 판 누르기 · Alt+클릭 · ⋮ '패널 디자인 바꾸기' */
+    if (isIconBlock(it) && !node) { openIcons(); return; }
+    if (!node) { startReplace(it.id); return; }
+    /* 아이콘 원자 — 헤더 · 분자 안이어도 아이콘 후보(가장 작은 조각) */
+    if (iconAtom(it, node)) return selectNodeOrItem(it, node, false, true);
+    const mol = WEMB2.molecules.content.locate(E, it, node);
     const panel = WEMB2.panelSkin.selected(E, it, node);
-    if (mol || panel) return selectNodeOrItem(it, node, false, true);
-    startReplace(it.id);
+    /* 헤더 · 왼쪽 메뉴 블록 안의 원자에서 ⇄ = 그 블록 교체 */
+    if (slotKind(it, panel) && (!mol || mol.role === 'header')) { startReplace(it.id); return; }
+    if (mol) return selectNodeOrItem(it, node, false, true);
+    if (panel && panel.surface) return selectNodeOrItem(it, node, false, true);
+    /* 원자(글자 · 아이콘 · 도형) — 예전엔 패널 디자인으로 넘어가 '패널만 바뀐다'는 지적을 받았다 */
+    if (iconTarget()) return openIcons();
+    WEMB2.toast('이 요소는 같은 종류 후보가 없어요 — 글자는 두 번 눌러 고치고, 패널 디자인은 ⋮ › 패널 전체 고르기에서 바꿔요');
   }
   function selectPanel(it = byId(E.inner) || selItems()[0], node = innerEl()) {
     const panel = WEMB2.panelSkin.selected(E, it, node);
@@ -1182,7 +1248,8 @@ WEMB2.editor = (function () {
      등록 안 된 부분 중 따로 선 덩어리(메뉴 · 도구 모음 · 이벤트 표 …)도 그 자리에서 잘라 블록으로 얹는다(P.parts, stock.addPart).
      판 전체를 덮는 것(3D 장면 · 바탕 그림)만 바탕에 남는다 */
   /* 조상 고리 — 표준 화면은 V1 CSS 조건('.stage .panel')을 맞추려 조상을 display:contents 껍데기로 다시 씌운다(stock.render chain) */
-  function chainOf(el, root) {
+  /* 그룹의 chainOf(g) 와 이름이 같아 뒤의 것이 앞의 것을 덮어썼다(그룹 고리 · 블록 ⋮ 메뉴가 깨짐) — 이름을 따로 둔다 */
+  function shellChainOf(el, root) {
     const out = [];
     for (let p = el.parentElement; p && p !== root; p = p.parentElement) {
       const cls = p.getAttribute('class'), id = p.getAttribute('id'), dp = p.getAttribute('data-page');
@@ -1232,7 +1299,7 @@ WEMB2.editor = (function () {
             const pk = b.y < 12 && b.w >= 1500 ? 'header' : /nav|menu|gnb|lnb|메뉴/i.test(key) ? 'nav' : '';
             const cat = /log|event|alarm|이벤트|알람/i.test(key + ' ' + txt.slice(0, 20)) ? 'event' : 'panel';
             const label = pk === 'nav' ? '메뉴' : pk === 'header' ? '헤더' : txt.split(' ').slice(0, cat === 'event' ? 2 : 3).join(' ') || c.getAttribute('data-name') || '부분';
-            out.push({ part: { id: 'cut:' + sc.px + ':' + nid, px: sc.px, nid, w: Math.round(b.w), h: Math.round(b.h), cat, name: label + ' (' + (sc.name.split(/\s+[—-]\s+/)[0] || sc.px) + ')', chain: std ? chainOf(c, root) : null }, pk, x: b.x, y: b.y, w: b.w, h: b.h });
+            out.push({ part: { id: 'cut:' + sc.px + ':' + nid, px: sc.px, nid, w: Math.round(b.w), h: Math.round(b.h), cat, name: label + ' (' + (sc.name.split(/\s+[—-]\s+/)[0] || sc.px) + ')', chain: std ? shellChainOf(c, root) : null }, pk, x: b.x, y: b.y, w: b.w, h: b.h });
           }
         };
         walk(root);
@@ -1351,15 +1418,21 @@ WEMB2.editor = (function () {
     wrap.addEventListener('dragover', (e) => {
       const types = e.dataTransfer.types;
       const block = types.includes(BLOCK_DRAG);
+      const files = types.includes('Files');
+      if (E.pinMode) {
+        clearDrop();
+        if (block || files) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; }
+        return;
+      }
       const at = toStage(e);
       const overStage = block && insideStage(at);
-      if (overStage && !E.pinMode) {
+      if (overStage) {
         wrap.classList.add('block-drop-active');
         placementDrag = { mode: 'library', ref: draggedRef, at };
         drawSlots();
         showDrop(dropPlacement(draggedRef, at));
       } else clearDrop();
-      if (block ? overStage : types.includes('Files')) {
+      if (block ? overStage : files) {
         e.preventDefault();
         e.dataTransfer.dropEffect = 'copy';
       }
@@ -1369,6 +1442,7 @@ WEMB2.editor = (function () {
     wrap.addEventListener('drop', (e) => {
       draggedRef = null;
       clearDrop();
+      if (E.pinMode) { e.preventDefault(); return; }
       const at = toStage(e);
       const v = e.dataTransfer.getData(BLOCK_DRAG);
       if (v) {
@@ -1386,7 +1460,11 @@ WEMB2.editor = (function () {
         return;
       }
       const f = [...(e.dataTransfer.files || [])].find((x) => /^image\//.test(x.type));
-      if (f) { e.preventDefault(); readImage(f).then((r) => { addAsset(r); addImageSrc(r.src, r.w, r.h, at); }); }
+      if (f) {
+        e.preventDefault();
+        const project = E.P, page = E.page;
+        readImage(f).then((r) => { if (E.P === project && E.page === page && !E.pinMode) { addAsset(r); addImageSrc(r.src, r.w, r.h, at); } });
+      }
     });
     els.start.addEventListener('pointerdown', (e) => e.stopPropagation());
     els.start.addEventListener('dragstart', (e) => {
@@ -1419,6 +1497,7 @@ WEMB2.editor = (function () {
       if (m === 'ungroup') ungroup();
       if (m === 'del') removeSel();
       if (m === 'swap' || m === 'chart') replaceSelection();
+      if (m === 'skin' && list.length === 1) selectNodeOrItem(list[0], null);
       if (m === 'parent') selectParent();
       if (m === 'block') selectPanel();
       if (m === 'text') editTextInline();
@@ -1426,30 +1505,11 @@ WEMB2.editor = (function () {
       if (m === 'dupnode' && it && E.nid) dupNode(it, E.nid);
       if (m === 'sct' && it && E.nid) toggleTarget(it, E.nid);
       if (m === 'chartback' && list[0]) chartBack(list[0]);
-      if (m === 'icon') openIcons(els.ctb.querySelector('[data-c="more"]'));
+      if (m === 'icon') openIcons();
       if (m === 'reset' && it && E.nid) {
         resetNode(it, E.nid);
       }
     });
-    const pick = $('#gsIconPick', root);
-    pick.addEventListener('pointerdown', (e) => e.stopPropagation());
-    pick.addEventListener('click', (e) => {
-      const t = e.target.closest('.gs-ipt'); if (t) { pickIcon(t.dataset.id, t.dataset.src); return; }
-      const b = e.target.closest('[data-ip]'); if (!b) return;
-      if (b.dataset.ip === 'x') closeIcons();
-      if (b.dataset.ip === 'reset') resetIcon();
-    });
-    pick.addEventListener('input', filterIcons);
-    pick.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Escape') { e.preventDefault(); closeIcons(); return; }
-      const key = e.key.toLowerCase();
-      if (!(e.ctrlKey || e.metaKey) || (key !== 'z' && key !== 'y')) return;
-      e.preventDefault();
-      travel(key === 'y' || e.shiftKey ? 1 : -1);
-      if (!pick.hidden) openIcons(iconPick.btn, true);
-    });
-    document.addEventListener('pointerdown', (e) => { if (!pick.hidden && !e.target.closest('#gsIconPick, .gs-ctb [data-c="icon"], #gsMore')) closeIcons(); }, true);
     /* 메뉴 밖을 누르거나 굴리면 닫는다 */
     document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !e.target.closest('#gsMore, .gs-ctb [data-c="more"]')) closeMore(); }, true);
     els.wrap.addEventListener('wheel', closeMore, { passive: true });
@@ -1473,7 +1533,7 @@ WEMB2.editor = (function () {
     const c = b.dataset.c;
     if (c === 'up') selectParent();
     if (c === 'swap') replaceSelection();
-    if (c === 'icon') { if ($('#gsIconPick', root).hidden) openIcons(b); else closeIcons(); }
+    if (c === 'icon') { if (E.repScope?.kind === 'icon') endReplace(); else openIcons(); }
     if (c === 'dup') duplicate();
     if (c === 'del') { if (E.inner && E.nid) { hideNode(byId(E.inner), E.nid, true); E.nid = null; drawSel(); notify(); } else removeSel(); }
     if (c === 'more') { const m = $('#gsMore', root); if (m.hidden) openMore(b); else closeMore(); }
@@ -1486,11 +1546,12 @@ WEMB2.editor = (function () {
     const it = byId(E.inner);
     const isText = node && isTextNode(innerEl());
     const molecule = node && WEMB2.molecules.content.locate(E, it, innerEl());
+    const surfacePicked = node && !molecule && !!(WEMB2.panelSkin.selected(E, it, innerEl()) || {}).surface;
     const row = (k, ic, label, key, cls) => `<button data-m="${k}"${cls ? ' class="' + cls + '"' : ''}><span class="gs-mi">${ic}</span><span>${label}</span>${key ? '<kbd>' + key + '</kbd>' : ''}</button>`;
     const sep = '<hr>';
     m.innerHTML = node
       ? `<div class="gs-mh">요소 · ${esc(E.nodeName(innerEl()))}</div>` +
-        row('parent', '↑', '상위 요소 고르기', 'Esc') + row('block', '▣', '패널 전체 고르기', 'Alt+클릭') + row('swap', '⇄', molecule ? '콘텐츠 분자 바꾸기' : '블록 디자인 바꾸기', '') + sep +
+        row('parent', '↑', '상위 요소 고르기', 'Esc') + row('block', '▣', '패널 전체 고르기', 'Alt+클릭') + (molecule ? row('swap', '⇄', '같은 종류 분자로 바꾸기', '') : surfacePicked ? row('swap', '⇄', '패널 디자인 바꾸기', '') : '') + sep +
         (isText ? row('text', 'T', '글자 고치기', '두 번 클릭') : '') +
         (iconTarget() ? row('icon', '◈', '아이콘 바꾸기', '') : '') +
         row('reset', '↺', '이 요소 원래대로', '', ((it && (bucketRead(it).style || {})[E.nid]) || ((it && bucketRead(it).move) || {})[E.nid] || ((it && it.edits && it.edits.icon) || {})[E.nid]) ? '' : 'off') + sep +
@@ -1501,7 +1562,7 @@ WEMB2.editor = (function () {
         (units(list.filter((i) => !i.lock)).length > 1 ? row('group', '⊞', selGroup() || list.some((i) => i.g) ? '그룹으로 묶기 (그룹 안에 그룹)' : '그룹으로 묶기', 'Ctrl+G') : '') +
         (list.some((i) => i.g) ? row('ungroup', '⊟', '그룹 풀기', 'Ctrl+Shift+G') : '') +
         (list.length > 1 || list.some((i) => i.g) ? sep : '') +
-        (list.length === 1 ? row('swap', '⇄', '다른 디자인으로 바꾸기', '') + (iconTarget() ? row('icon', '◈', '아이콘 바꾸기', '') : '') + sep : '') +
+        (list.length === 1 ? row('swap', '⇄', '다른 블록으로 바꾸기', '') + (WEMB2.panelSkin.selected(E, list[0], null) ? row('skin', '▦', '패널 디자인 바꾸기', 'Alt+클릭') : '') + (iconTarget() ? row('icon', '◈', '아이콘 바꾸기', '') : '') + sep : '') +
         row('front', '⤒', '맨 앞으로', 'Ctrl+Shift+]') + row('back', '⤓', '맨 뒤로', 'Ctrl+Shift+[') + sep +
         row('lock', list.every((i) => i.lock) ? '🔓' : '🔒', list.every((i) => i.lock) ? '잠금 풀기' : '잠그기') +
         (list.some((i) => i.nw && (i.w !== i.nw || i.h !== i.nh)) ? row('natural', '⤢', '원래 크기로') : '') +
@@ -1514,8 +1575,8 @@ WEMB2.editor = (function () {
     m.style.left = x + 'px'; m.style.top = y + 'px';
     btn.classList.add('on');
   }
-  /* ── 아이콘 바꾸기 — 고른 요소가 아이콘(그림 · svg 하나뿐인 칸)이거나, 판에 놓은 아이콘 블록이면 ── */
-  const iconPick = { t: null, btn: null };
+  /* ── 아이콘 바꾸기 — 고른 요소가 아이콘(그림 · svg 하나뿐인 칸)이거나, 판에 놓은 아이콘 블록이면.
+     목록은 왼쪽 블록 메뉴에 아이콘만(E.repScope.kind 'icon', panels.js fillIcons) — 예전엔 도구 막대 옆 작은 창이었다 ── */
   function iconTarget() {
     if (E.inner && E.nid) {
       const it = byId(E.inner), el = R().iconIn(innerEl());
@@ -1525,8 +1586,72 @@ WEMB2.editor = (function () {
       return { it, nid: E.nid };
     }
     const l = selItems();
-    if (l.length === 1 && l[0].t === 'stock' && (ST().get(l[0].ref) || {}).cat === 'icon' && !l[0].lock) return { it: l[0], block: true };
+    if (l.length === 1 && isIconBlock(l[0])) return { it: l[0], block: true };
     return null;
+  }
+  const isIconBlock = (it) => !!it && it.t === 'stock' && !it.lock && (ST().get(it.ref) || {}).cat === 'icon';
+  /* 누른 자리의 아이콘 원자 — V1 원자 변경처럼 가장 작은 조각을 먼저 고른다(분자 · 패널 · 헤더보다 먼저).
+     그림(img · svg) 하나뿐인 작은 칸, 또는 이름이 아이콘인 겹 그림 칸. 템플릿 12화면 탐침으로 정한 규칙:
+     선 · 구분선 · 배경 · 로고 · 표식 · 배지 · 상태 점 같은 장식 그림과, 이름 없는 큰 그림 · 긴 막대(스파크라인 · 연결선)는 아이콘이 아니다 */
+  const ICON_WORD = /icon(?!s)|ico\b/i;
+  /* 늘 장식 — 이름에 icon 이 있어도(아이콘 뒤 배경 판 'Icon Background' 등). logo 는 'Logout'(로그아웃 단추 아이콘)을 빼고 */
+  const NOT_ICON_HARD = /logo(?!ut)|brand|divider|background|(^|[^a-z])bg([^a-z]|$)/i;
+  /* 이름에 icon 이 없을 때만 장식 — 'icon-outline-bell' · 'icon-status-ok' 같은 아이콘 파일은 살린다 */
+  const NOT_ICON = /line|mask|shadow|connector|shape|highlight|plate|ring|indicator|tree|branch|click|marker|bullet|badge|radio|status|(^|[^a-z])dot([^a-z]|$)|lens|light|figure|cloud|body|visual|chart|gauge|spark|graph(?!ic)|separator|border|glow|frame|deco/i;
+  function iconAtom(it, node) {
+    const host = node && els.board.querySelector('.v2-item[data-id="' + it.id + '"] .v2-inner');
+    if (!host || !host.contains(node) || node === host) return null;
+    const s = els.board.getBoundingClientRect().width / (els.board.offsetWidth || 1) || 1;
+    const nameOf = (el) => (el && el.getAttribute && el.getAttribute('data-name')) || '';
+    const up = (el) => el.parentElement && el.parentElement.closest('[data-node-id]');
+    /* 0 = 아이콘 아님(더 위도 아님), 1 = 아이콘, 2 = 이 칸은 아니지만 위 칸을 더 본다 */
+    const judge = (el) => {
+      if ((el.textContent || '').trim()) return 0;   /* 글자가 든 칸부터는 아이콘이 아니다 */
+      const ic = R().iconIn(el);
+      if (!ic) return el.querySelectorAll('img, svg').length > 1 ? 0 : 2;
+      if (!(ic === node || ic.contains(node) || node.contains(ic))) return 0;   /* 옆 칸의 그림을 잡지 않게 */
+      if (ic.closest('.v2-brand')) return 0;
+      const file = ((ic.getAttribute && ic.getAttribute('src')) || '').split('/').pop().replace(/\.\w+$/, '');
+      const own = nameOf(el) + ' ' + (ic !== el ? nameOf(ic) : '') + ' ' + file;
+      if (NOT_ICON_HARD.test(own) || (!ICON_WORD.test(own) && NOT_ICON.test(own))) return 2;   /* 장식 조각 — 위 칸이 겹 그림 아이콘일 수 있다 */
+      const named = ICON_WORD.test(own) || ICON_WORD.test(nameOf(up(el)));
+      if (ic === el && !/^(img|svg)$/i.test(el.tagName)) {
+        /* 겹 그림 — 조각이 한 자리에 겹쳐 있어야 아이콘 하나(나란히 놓인 아이콘 묶음 제외) */
+        const rs = [...el.querySelectorAll('img, svg')].filter((x) => !x.parentElement.closest('svg')).map((x) => x.getBoundingClientRect()).filter((r) => r.width && r.height);
+        if (!rs.length) return 2;
+        const u = rs.reduce((a, r) => ({ l: Math.min(a.l, r.left), t: Math.min(a.t, r.top), r: Math.max(a.r, r.right), b: Math.max(a.b, r.bottom) }), { l: Infinity, t: Infinity, r: -Infinity, b: -Infinity });
+        if ((u.r - u.l) * (u.b - u.t) > Math.max(...rs.map((r) => r.width * r.height)) * 1.8) return 0;
+      }
+      const b = ic.getBoundingClientRect(), w = b.width / s, h = b.height / s, lo = Math.min(w, h), hi = Math.max(w, h);
+      return (named ? hi <= 100 && lo >= 6 && hi / lo <= 2.2 : hi <= 48 && lo >= 9 && hi / lo <= 1.5) ? 1 : 2;
+    };
+    /* 가장 안쪽 아이콘 칸 — 다만 그 위에 조각을 묶은 '아이콘 하나'(겹 그림 칸)가 있으면 그것(렌즈 · 몸통 조각 하나만 바뀌지 않게) */
+    let hit = null;
+    for (let el = node, k = 0; el && el !== host && host.contains(el) && k < 6; el = up(el), k++) {
+      const j = judge(el);
+      if (j === 0) break;
+      if (j !== 1) continue;
+      if (!hit) { hit = el; continue; }
+      if (R().iconIn(el) === el && !/^(img|svg)$/i.test(el.tagName)) return el;
+    }
+    return hit;
+  }
+  /* 아이콘 후보 목록을 왼쪽에 연다 — 고른 것(E.sel · E.inner · E.nid)은 부른 쪽이 맞춰 둔다 */
+  function openIconScope(it, nid) {
+    const cur = E.repScope;
+    if (cur?.kind === 'icon' && cur.id === it.id && cur.nid === (nid || null) && cur.page === E.page.id) return;
+    E.rep = null;
+    E.repScope = { kind: 'icon', id: it.id, nid: nid || null, selectionNid: nid || null, page: E.page.id, block: !nid };
+    E.repDirty = true;
+    WEMB2.panels.resetReplace();
+  }
+  /* 도구 막대 아이콘 단추 · ⋮ '아이콘 바꾸기' · ⇄ — 지금 고른 것으로 */
+  function openIcons() {
+    const t = iconTarget();
+    if (!t) return;
+    closeMore();
+    openIconScope(t.it, t.block ? null : t.nid);
+    markInner(); drawSel(); hint(); notify('replace');
   }
   /* 지금 그 자리 아이콘 그림 주소 */
   function iconNow(t) {
@@ -1536,68 +1661,45 @@ WEMB2.editor = (function () {
     const el = R().iconIn(innerEl());
     return (el && el.getAttribute('src')) || '';
   }
-  function openIcons(btn, keep) {
+  /* 왼쪽 목록 자료 — 이 화면 · 같은 템플릿 아이콘 먼저(mine), 나머지(rest). 자료실에 없는 템플릿(lselectric)은 화면에서 모은 그림을 맨 앞에 */
+  function iconList() {
     const t = iconTarget();
-    if (!t) return;
-    closeMore();
-    const p = $('#gsIconPick', root);
-    const old = keep && !p.hidden ? { q: p.querySelector('.gs-ipq').value, top: p.querySelector('.gs-ipl').scrollTop } : null;
-    iconPick.t = t; iconPick.btn = btn;
+    if (!t) return null;
     const cur = iconNow(t), all = ST().ITEMS.filter((i) => i.cat === 'icon' && (i.src || i.html));
     const dir = (s) => (/src\/([^/]+)\//.exec(s || '') || [])[1] || '';
-    const lib = (ST().get(t.it.ref) || {}).lib, d0 = dir(cur);
-    const known = new Set(all.map((i) => i.src)), local = [];
+    const lib = (ST().get(t.it.ref) || {}).lib;
+    const edited = !t.block && !!((t.it.edits || {}).icon || {})[t.nid];
+    const known = new Set(all.map((i) => i.src)), local = [], seen = [];
     const add = (s) => { if (s && !/^data:/.test(s) && !known.has(s) && !local.some((x) => x.src === s) && local.length < 60) local.push({ id: '', lib, src: s, name: s.split('/').pop().replace(/\.\w+$/, '') + ' (이 화면)' }); };
     if (!t.block) {
-      add(cur);
-      const host = els.board.querySelector('.v2-item[data-id="' + t.it.id + '"]'), sc = els.board.getBoundingClientRect().width / (els.board.offsetWidth || 1);
-      if (host) host.querySelectorAll('[data-node-id]').forEach((el) => { const ic = R().iconIn(el); if (!ic || ic.tagName !== 'IMG' || ic.dataset.v2icon) return; const r = ic.getBoundingClientRect(); if (r.width < 1 || r.width / sc > 120 || r.height / sc > 120) return; add(ic.getAttribute('src')); });
+      if (!edited) add(cur);   /* 바꾼 뒤의 그림은 다른 템플릿 것일 수 있다 */
+      /* 이 화면의 아이콘 — 누를 때와 같은 판정(로고 · 구분선 · 배경 · 장식 그림은 빼고), 이미 바꾼 칸도 빼고 */
+      const host = els.board.querySelector('.v2-item[data-id="' + t.it.id + '"]');
+      if (host) host.querySelectorAll('[data-node-id]').forEach((el) => { const ic = R().iconIn(el); if (!ic || ic.tagName !== 'IMG' || ic.dataset.v2icon || iconAtom(t.it, el) !== el) return; const s = ic.getAttribute('src'); seen.push(s); add(s); });
     }
-    const mine = local.concat(all.filter((i) => (lib && lib !== 'standard' && i.lib === lib) || (d0 && dir(i.src) === d0)));
-    const rest = all.filter((i) => !mine.includes(i));
-    const tile = (i) => {
-      const src = i.src || ST().iconSrc(i);
+    /* '이 템플릿' 폴더 — 바꾸기 전 그림이면 그 폴더, 이미 바꿨으면 화면 원래 아이콘들이 가장 많이 쓰는 폴더 */
+    const freq = {};
+    seen.forEach((s) => { const k = dir(s); if (k) freq[k] = (freq[k] || 0) + 1; });
+    const d0 = (!edited && dir(cur)) || Object.keys(freq).sort((a, b) => freq[b] - freq[a])[0] || '';
+    const row = (i) => {
       const file = (i.src || i.id).split('/').pop().replace(/\.\w+$/, '').replace(/[-_]/g, ' ');
-      return `<button class="gs-ipt${src === cur ? ' on' : ''}" data-id="${esc(i.id)}" data-src="${esc(i.src)}" data-q="${esc(i.name + ' ' + (ST().LIB_NAMES[i.lib] || '') + ' ' + file)}" title="${esc(i.name)}"><img src="${esc(src)}" alt="" loading="lazy" draggable="false"></button>`;
+      return { id: i.id, src: i.src || '', thumb: i.src || ST().iconSrc(i), name: i.name, q: (i.name + ' ' + (ST().LIB_NAMES[i.lib] || '') + ' ' + file).toLowerCase() };
     };
-    const grid = (l) => `<div class="gs-ipg">${l.map(tile).join('')}</div>`;
-    const light = (t.it.theme || E.P.theme) === 'light';
-    const edited = !t.block && ((t.it.edits || {}).icon || {})[t.nid];
-    p.innerHTML = `<div class="gs-iph"><b>아이콘 바꾸기</b><span>${all.length + local.length}개</span><button data-ip="x" title="닫기 (Esc)">✕</button></div>` +
-      `<input class="gs-ipq" type="search" placeholder="이름으로 찾기 — 예: 알람, 전력, 사용자" autocomplete="off">` +
-      `<div class="gs-ipl${light ? ' light' : ''}">${mine.length ? '<h4>이 템플릿 아이콘</h4>' + grid(mine) + '<h4>다른 템플릿 아이콘</h4>' : ''}${grid(rest)}<p class="gs-ipe" hidden>찾는 아이콘이 없어요</p></div>` +
-      (edited ? '<button class="gs-ipr" data-ip="reset">↺ 원래 아이콘으로</button>' : '');
-    p.hidden = false;
-    const r = btn.getBoundingClientRect(), pw = p.offsetWidth, ph = p.offsetHeight;
-    let x = r.right - pw, y = r.bottom + 6;
-    if (y + ph > innerHeight - 8) y = Math.max(8, Math.min(r.top - ph - 6, innerHeight - ph - 8));
-    x = Math.max(8, Math.min(x, innerWidth - pw - 8));
-    p.style.left = x + 'px'; p.style.top = y + 'px';
-    const q = p.querySelector('.gs-ipq');
-    if (old) { q.value = old.q; filterIcons(); p.querySelector('.gs-ipl').scrollTop = old.top; }
-    else { const on = p.querySelector('.gs-ipt.on'); if (on && !mine.length) on.scrollIntoView({ block: 'center' }); }
-    q.focus({ preventScroll: true });
-    els.ctb.querySelector('[data-c="icon"]').classList.add('on');
+    const mineSrc = local.concat(all.filter((i) => (lib && lib !== 'standard' && i.lib === lib) || (d0 && dir(i.src) === d0)));
+    const rest = all.filter((i) => !mineSrc.includes(i));
+    return { cur, mine: mineSrc.map(row), rest: rest.map(row), edited, light: (t.it.theme || E.P.theme) === 'light' };
   }
+  /* 찾기 — 비슷한 말 묶음(알람 = 경보 · 벨 …) */
   const ICON_SYN = [['알람', '경보', '알림', '이벤트', '벨', 'alarm', 'alert', 'bell', 'event'], ['설정', '톱니', 'setting', 'gear'], ['사용자', '사람', '계정', '로그인', 'user', 'account', 'person'], ['닫기', '취소', 'close'], ['홈', '집', 'home'], ['검색', '찾기', '돋보기', 'search'], ['시계', '시간', 'clock', 'time'], ['전력', '전기', '에너지', '번개', 'power', 'energy'], ['온도', '온습도', 'temp'], ['화살표', 'arrow'], ['카메라', 'cctv', 'camera'], ['화재', '소방', 'fire']];
-  function filterIcons() {
-    const p = $('#gsIconPick', root), q = p.querySelector('.gs-ipq').value.trim().toLowerCase();
-    const words = q ? [q].concat(...ICON_SYN.filter((g) => g.some((w) => w.includes(q) || q.includes(w))).map((g) => q.length >= 2 ? g : [])) : [];
-    let n = 0;
-    p.querySelectorAll('.gs-ipt').forEach((b) => { const s = b.dataset.q.toLowerCase(); const ok = !q || words.some((w) => s.includes(w)); b.hidden = !ok; if (ok) n++; });
-    p.querySelectorAll('.gs-ipl h4').forEach((h) => { h.hidden = !!q; });
-    p.querySelector('.gs-ipe').hidden = n > 0;
-  }
-  function closeIcons() {
-    const p = root && $('#gsIconPick', root);
-    if (!p || p.hidden) return;
-    p.hidden = true; iconPick.t = null;
-    const b = els.ctb && els.ctb.querySelector('[data-c="icon"]');
-    if (b) b.classList.remove('on');
+  function iconMatch(q) {
+    q = String(q || '').trim().toLowerCase();
+    if (!q) return () => true;
+    const words = [q].concat(...ICON_SYN.filter((g) => g.some((w) => w.includes(q) || q.includes(w))).map((g) => q.length >= 2 ? g : []));
+    return (row) => words.some((w) => row.q.includes(w));
   }
   /* 고르면 그 자리 아이콘만 — 요소면 edits.icon(기기 공통), 아이콘 블록이면 블록 자체를 그 아이콘으로 */
   function pickIcon(id, src) {
-    const t = iconPick.t;
+    const t = iconTarget();
     if (!t) return;
     const asset = id && ST().get(id);
     if (t.block) {
@@ -1609,17 +1711,17 @@ WEMB2.editor = (function () {
       t.it.edits = Object.assign({}, t.it.edits);
       t.it.edits.icon = Object.assign({}, t.it.edits.icon, { [t.nid]: value });
     }
+    E.repDirty = true;
     draw(); commit();
-    openIcons(iconPick.btn, true);
   }
   function resetIcon() {
-    const t = iconPick.t;
+    const t = iconTarget();
     if (!t || t.block || !((t.it.edits || {}).icon || {})[t.nid]) return;
     t.it.edits = Object.assign({}, t.it.edits); t.it.edits.icon = Object.assign({}, t.it.edits.icon); delete t.it.edits.icon[t.nid];
+    E.repDirty = true;
     draw(); commit();
-    openIcons(iconPick.btn, true);
   }
-  Object.assign(E, { iconTarget, openIcons, closeIcons, pickIcon });
+  Object.assign(E, { iconTarget, iconAtom, openIcons, iconList, iconMatch, pickIcon, resetIcon });
   function closeMore() {
     const m = root && $('#gsMore', root);
     if (!m || m.hidden) return;
@@ -1630,7 +1732,12 @@ WEMB2.editor = (function () {
   function selectParent() {
     if (E.inner) {
       const el = innerEl();
-      const p = el && el.parentElement && el.parentElement.closest('[data-node-id]');
+      let p = el && el.parentElement && el.parentElement.closest('[data-node-id]');
+      /* 아이콘 목록에서 올라갈 때 — 같은 그림 하나만 감싼 칸(아이콘 단추 틀 등)은 건너뛴다: 한 번 올라가면 분자 쪽(⇄ 가 다시 아이콘 목록이 되지 않게) */
+      if (el && E.repScope?.kind === 'icon') {
+        const g = R().iconIn(el) || el;
+        while (p && innerHost().contains(p) && !(p.textContent || '').trim() && R().iconIn(p) === g) p = p.parentElement && p.parentElement.closest('[data-node-id]');
+      }
       if (p && innerHost().contains(p)) { E.nid = p.getAttribute('data-node-id'); drawSel(); notify('select'); }
       else exitInner();
     }
@@ -1797,13 +1904,45 @@ WEMB2.editor = (function () {
     return pick || first;
   }
   function selectNodeOrItem(it, node, raw = false, forceScope = false) {
+    /* 블록 교체(E.rep) 중에 다른 블록을 누르면 그 블록이 새 교체 대상 — 안쪽 제목 · 칩 분자나 패널 디자인으로 빠져 교체 모드가 꺼지지 않게.
+       지금 교체 대상 블록 안을 누르면 아래 원래 흐름(분자 · 원자) */
+    if (E.rep && !forceScope && it.id !== E.rep) {
+      E.sel = [it.id]; E.inner = null; E.nid = null;
+      markInner(); drawSel(); hint(); notify('select');
+      return;
+    }
+    /* 아이콘 — V1 원자 변경처럼 가장 작은 조각. 누른 아이콘 하나를 고르고 왼쪽에 아이콘 후보만 띄운다(분자 · 패널 · 헤더 후보보다 먼저).
+       분자 통째는 ↑ 상위 요소로 올라가 ⇄. 판에 놓은 아이콘 블록도 누르면 바로 아이콘 목록 */
+    const iconEl = !raw && !isIconBlock(it) && iconAtom(it, node);
+    if (!raw && (iconEl || isIconBlock(it))) {
+      E.sel = [it.id];
+      if (iconEl) { E.inner = it.id; E.nid = iconEl.getAttribute('data-node-id'); } else { E.inner = null; E.nid = null; }
+      openIconScope(it, E.nid);
+      markInner(); drawSel(); hint(); notify('select');
+      return;
+    }
     const panel = !raw && WEMB2.panelSkin.selected(E, it, node);
     const text = !forceScope && isTextNode(node);
-    const molecule = !raw && node && !panel?.chrome && WEMB2.molecules.content.locate(E, it, node);
-    if (molecule && (!text || molecule.role === 'chart')) {
-      if (!text) node = molecule.el;
+    const found = !raw && node && WEMB2.molecules.content.locate(E, it, node);
+    /* 헤더 · 왼쪽 메뉴 블록은 블록 통째가 바꿀 단위 — 헤더 막대 자체를 '헤더' 분자로 잡지 않는다 */
+    const slot = !raw && slotKind(it, panel);
+    /* 패널 머리글 제목 · 칩도 각자 종류(제목 · 칩) 분자 — 패널 통째를 품은 것만 분자가 아니다 */
+    const molecule = found && !(slot && found.role === 'header') && (found.role === 'header' || !(panel && panel.el && found.el.contains(panel.el))) ? found : null;
+    /* 헤더 · 왼쪽 메뉴 블록 — 안쪽 분자(메뉴 항목 · 브랜드 · 시계)가 아닌 곳을 누르면 그 블록 교체(헤더 · 메뉴 후보)를 바로 띄운다.
+       예전엔 안쪽 원자만 골라지고 ⇄ 도 '후보 없음'이라 헤더를 바꿀 길이 없었다. 이미 교체 대상인 블록 안을 다시 누르면 누른 원자를 고른다(목록은 그대로) */
+    if (slot && !molecule && (E.rep !== it.id || forceScope)) { startReplace(it.id); return; }
+    /* 패널 디자인은 패널 판 · 머리글 바탕을 눌렀을 때만(⇄ 교체 · Alt+클릭은 언제나). 패널 안 아이콘 · 도형 · 글자(머리글 제목 포함) 같은 원자는 그 원자를 고른다 —
+       예전엔 글자가 아닌 것을 누르면 무조건 패널 통째로 바뀌어(패널 디자인 열림) 원자를 고를 수 없었다 */
+    const area = (el) => { const r = el.getBoundingClientRect(); return r.width * r.height; };
+    const surface = !!panel && (panel.surface || (!!node && !!panel.el && area(node) >= area(panel.el) * 0.7));
+    const panelPick = !!panel && (forceScope || surface);
+    if (molecule) {
+      /* 분자 안을 누르면(글자를 눌러도) 분자 하나를 통째로 고르고 왼쪽 블록 메뉴에 같은 종류 후보를 바로 띄운다.
+         이미 고른 분자 안을 다시 누르면 누른 요소(글자 · 아이콘)로 들어가고 후보는 그대로 — 글자 고치기는 두 번 누르기 */
+      const cur = E.inner === it.id && E.nid ? innerEl() : null;
+      if (!node.hasAttribute('data-molecule-text') && !(cur && molecule.el.contains(cur))) node = molecule.el;
       openReplaceScope('molecule', molecule, node.getAttribute('data-node-id'));
-    } else if (panel) {
+    } else if (panelPick) {
       if (!text) node = panel.nid ? panel.el : null;
       openReplaceScope('panel', panel, node?.getAttribute('data-node-id') || null);
     }
@@ -2231,7 +2370,7 @@ WEMB2.editor = (function () {
     els.hover.firstElementChild.textContent = label;
     els.hover.hidden = false;
   }
-  const isTextNode = (el) => !!el && !el.querySelector('[data-node-id], svg, img') && el.textContent.trim().length > 0;
+  const isTextNode = (el) => !!el && (el.hasAttribute('data-molecule-text') || (!el.querySelector('[data-node-id], svg, img') && el.textContent.trim().length > 0));
   E.isTextNode = isTextNode;
   function editTextInline() {
     const el = innerEl(), it = byId(E.inner);
@@ -2519,6 +2658,8 @@ WEMB2.editor = (function () {
 
   /* ── 도구 막대 ── */
   function bindToolbar() {
+    const inspectorToggle = $('#gsInspectorToggle', root);
+    inspectorToggle.onclick = () => narrowInspector(inspectorToggle.getAttribute('aria-expanded') !== 'true');
     $('#gsZoom', root).addEventListener('click', (e) => { const b = e.target.closest('[data-z]'); if (!b) return; if (b.dataset.z === 'fit') setZoom(null); else stepZoom(b.dataset.z === 'in' ? 1 : -1); });
     $('#gsDev', root).addEventListener('click', (e) => { const b = e.target.closest('[data-dev]'); if (b) setDevice(b.dataset.dev); });
     $('#gsOutline', root).classList.toggle('on', E.outline);
@@ -2538,6 +2679,8 @@ WEMB2.editor = (function () {
       if (b.dataset.ex === 'md') WEMB2.code.feedbackMd(E.P);
       if (b.dataset.ex === 'png') WEMB2.code.png(E);
       if (b.dataset.ex === 'html') WEMB2.code.downloadHtml(E);
+      /* Figma 로 옮기기 — 레이어로 바꾼 .fig(app/js/figma.js), Figma 에 끌어다 놓으면 새 파일로 열린다 */
+      if (b.dataset.ex === 'fig' || b.dataset.ex === 'figall') WEMB2.figma.exportFig(E, { all: b.dataset.ex === 'figall' });
     });
     $('#gsClear', root).onclick = async () => {
       if (!E.items.length) return;
@@ -2565,12 +2708,12 @@ WEMB2.editor = (function () {
   function onKey(e) {
     if (!root || !root.isConnected || WEMB2.present.on() || document.querySelector('.gs-modal') || e.isComposing) return;
     const ae = document.activeElement;
-    if (e.target.closest?.('#gsIconPick')) return;
     const typing = /INPUT|TEXTAREA|SELECT/.test(ae.tagName) || ae.isContentEditable;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key;
     if (k === 'Escape' && (E.rep || E.repScope) && (!typing || ae.matches('#gsQ, #gsRepLib'))) { e.preventDefault(); endReplace(); return; }
     if (typing) return;
+    if (!mod && (k === 'Enter' || k === ' ') && ae.matches('button, a[href], [role="button"]')) return;
     if (k === 'F5' || (mod && k === 'Enter')) { e.preventDefault(); WEMB2.present.start(E.P, E.pi); return; }
     if (mod && (k === 'z' || k === 'Z')) { e.preventDefault(); travel(e.shiftKey ? 1 : -1); return; }
     if (mod && (k === 'y' || k === 'Y')) { e.preventDefault(); travel(1); return; }
@@ -2581,6 +2724,7 @@ WEMB2.editor = (function () {
     if (k === 'Escape') {
       if (!$('#gsMore', root).hidden) return closeMore();
       if (E.pinMode) return setPinMode(false);
+      if (E.closeNarrowInspector()) { $('#gsInspectorToggle', root).focus(); return; }
       if (E.inner) return selectParent();
       /* 그룹 안 블록 하나를 고르고 있으면 Esc = 그룹 통째로 */
       const one = E.sel.length === 1 && byId(E.sel[0]);

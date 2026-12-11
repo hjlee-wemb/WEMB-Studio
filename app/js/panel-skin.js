@@ -64,8 +64,10 @@ WEMB2.panelSkin = (function () {
     });
     if (!entry) return null;
     const { el } = entry;
-    const chrome = !node || node.contains(el) || headerOf(el)?.contains(node) || node === paintedSurface(el);
-    return { ...entry, chrome: !!chrome };
+    const header = headerOf(el);
+    const surface = !node || node.contains(el) || node === paintedSurface(el) || node === header;
+    const chrome = surface || !!header?.contains(node);
+    return { ...entry, chrome, surface };
   }
   const visibleColor = (c) => !!c && c !== 'transparent' && c !== 'rgba(0, 0, 0, 0)' && c !== 'none';
   const hasUrl = (image) => /\burl\(/i.test(image);

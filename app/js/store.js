@@ -17,16 +17,38 @@ WEMB2.store = (function () {
   const uid = (p) => (p || '') + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
   const now = () => new Date().toISOString();
   const SAVE_ERROR = '브라우저 저장 공간이 모자라요 — 큰 그림을 줄이거나 파일로 내보내 주세요.';
-  const read = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
+  const revisions = new WeakMap();
+  const raw = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const parse = (value, fallback) => { try { return JSON.parse(value) ?? fallback; } catch (e) { return fallback; } };
+  const read = (k, d) => parse(raw(k), d);
   function write(k, v, quiet) {
     try { localStorage.setItem(k, JSON.stringify(v)); return true; }
     catch (e) { if (!quiet && WEMB2.toast) WEMB2.toast(SAVE_ERROR, 'err'); return false; }
   }
 
   const newPage = (name) => ({ id: uid('pg'), name: name || '새 화면', bg: null, items: [], pins: [] });
-  function list() { return read(LIST, []).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')); }
+  /* 휴지통 — 지우면 목록의 메타에 deletedAt 만 달고 본문은 남긴다(되돌리기 · 복원). TRASH_DAYS 지나면 purgeOld 가 영구히 지운다 */
+  const TRASH_DAYS = 30;
+  const has = (ids) => { const set = new Set([].concat(ids)); return (x) => set.has(x.id); };
+  function list() { return read(LIST, []).filter((x) => !x.deletedAt).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')); }
+  function trashList() { return read(LIST, []).filter((x) => x.deletedAt).sort((a, b) => b.deletedAt.localeCompare(a.deletedAt)); }
+  const isTrashed = (id) => read(LIST, []).some((x) => x.id === id && x.deletedAt);
+  function trash(ids) {
+    const hit = has(ids), t = now();
+    return write(LIST, read(LIST, []).map((x) => (hit(x) && !x.deletedAt ? Object.assign({}, x, { deletedAt: t }) : x)));
+  }
+  function restore(ids) {
+    const hit = has(ids);
+    return write(LIST, read(LIST, []).map((x) => { if (!hit(x)) return x; const y = Object.assign({}, x); delete y.deletedAt; return y; }));
+  }
+  function purgeOld() {
+    const cut = Date.now() - TRASH_DAYS * 864e5;
+    const old = read(LIST, []).filter((x) => x.deletedAt && Date.parse(x.deletedAt) < cut).map((x) => x.id);
+    if (old.length) remove(old);
+    return old.length;
+  }
   function load(id) {
-    const p = read(KEY(id), null);
+    const key = KEY(id), saved = raw(key), p = parse(saved, null);
     if (!p) return null;
     p.pages = (p.pages && p.pages.length ? p.pages : [newPage('화면 1')]).map((g) => Object.assign({ items: [], pins: [] }, g));
     p.size = p.size || { w: 1920, h: 1080 };
@@ -35,7 +57,9 @@ WEMB2.store = (function () {
     /* 풀어 깐 템플릿에서 잘라 만든 블록(메뉴 · 이벤트 표 …) — 스톡에 다시 등록해야 그려진다 */
     if (p.parts && WEMB2.stock) Object.values(p.parts).forEach(WEMB2.stock.addPart);
     /* 항목 데이터 판 올리기(app/js/fit.js migrate) — 바뀌었으면 바로 저장 */
-    if (WEMB2.fit && WEMB2.fit.migrate(p)) write(KEY(p.id), p);
+    const migrated = WEMB2.fit && WEMB2.fit.migrate(p);
+    const backed = migrated && raw(key) === saved && write(key, p, true);
+    revisions.set(p, backed ? JSON.stringify(p) : saved);
     return p;
   }
   function meta(p) {
@@ -49,19 +73,42 @@ WEMB2.store = (function () {
       createdAt: p.createdAt, updatedAt: p.updatedAt };
   }
   function save(p, quiet) {
-    p.updatedAt = now();
-    const l = read(LIST, []).filter((x) => x.id !== p.id);
-    l.push(meta(p));
-    return write(KEY(p.id), p, quiet) && write(LIST, l, quiet);
+    const key = KEY(p.id);
+    const fail = (message) => {
+      if (!quiet && WEMB2.toast) WEMB2.toast(message, 'err', { label: '파일로 백업', fn: () => exportFile(p) });
+      return false;
+    };
+    try {
+      const previous = localStorage.getItem(key);
+      const all = read(LIST, []), was = all.find((x) => x.id === p.id);
+      if (was?.deletedAt || (revisions.has(p) && previous === null)) return fail('다른 탭에서 이 작업을 삭제했어요. 현재 변경사항은 파일로 백업할 수 있어요.');
+      if (revisions.has(p) && revisions.get(p) !== previous) return fail('다른 탭에서 더 최신 내용을 저장했어요. 현재 변경사항을 파일로 백업한 뒤 최신 작업을 다시 열어 주세요.');
+      const updatedAt = now(), next = { ...p, updatedAt };
+      const body = JSON.stringify(next);
+      const list = JSON.stringify(all.filter((x) => x.id !== p.id).concat(meta(next)));
+      localStorage.setItem(key, body);
+      try { localStorage.setItem(LIST, list); }
+      catch (error) {
+        if (localStorage.getItem(key) === body) {
+          if (previous === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, previous);
+        }
+        throw error;
+      }
+      p.updatedAt = updatedAt;
+      revisions.set(p, body);
+      return true;
+    } catch (error) { return fail(SAVE_ERROR); }
   }
-  function create(name, theme) {
-    const p = { v: 2, id: uid('p'), name: name || '새 프로젝트', theme: theme || 'dark', size: { w: 1920, h: 1080 }, globals: {}, assets: [], pages: [newPage('화면 1')], createdAt: now(), updatedAt: now() };
-    save(p);
-    return p;
+  function create(name, theme, fields = {}) {
+    const p = { v: 2, id: uid('p'), name: name || '새 프로젝트', theme: theme || 'dark', size: { w: 1920, h: 1080 }, globals: {}, assets: [], pages: [newPage('화면 1')], createdAt: now(), ...fields };
+    return save(p) ? p : null;
   }
-  function remove(id) {
-    try { localStorage.removeItem(KEY(id)); } catch (e) {}
-    write(LIST, read(LIST, []).filter((x) => x.id !== id));
+  /* 영구 삭제 — 휴지통 비우기 · 영구 삭제 · 30일 지난 것 */
+  function remove(ids) {
+    ids = [].concat(ids);
+    ids.forEach((id) => { try { localStorage.removeItem(KEY(id)); } catch (e) {} });
+    write(LIST, read(LIST, []).filter((x) => !ids.includes(x.id)));
   }
   function duplicate(id) {
     const p = load(id);
@@ -70,8 +117,7 @@ WEMB2.store = (function () {
     c.id = uid('p');
     c.name = p.name + ' 사본';
     c.createdAt = now();
-    save(c);
-    return c;
+    return save(c) ? c : null;
   }
   /* 파일로 — 한 프로젝트 통째(그림 포함) */
   function exportFile(p) {
@@ -109,13 +155,9 @@ WEMB2.store = (function () {
     delete d.format;
     d.id = uid('p'); /* 같은 파일을 두 번 열어도 덮어쓰지 않는다 */
     d.createdAt = d.createdAt || now();
-    if (!save(d, true)) {
-      /* 본문을 쓴 뒤 목록 저장에 실패하면 이번 가져오기에서 만든 본문만 걷는다. */
-      try { localStorage.removeItem(KEY(d.id)); } catch (e) {}
-      throw new Error(SAVE_ERROR);
-    }
+    if (!save(d, true)) throw new Error(SAVE_ERROR);
     return d;
   }
 
-  return { uid, newPage, list, load, save, create, remove, duplicate, exportFile, importText };
+  return { uid, newPage, list, trashList, isTrashed, trash, restore, purgeOld, TRASH_DAYS, load, save, create, remove, duplicate, exportFile, importText };
 })();
